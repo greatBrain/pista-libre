@@ -193,13 +193,14 @@
                 this.errorMessage = err.message || 'Error al conectar con el servidor.';
             }
         }
-    }" class="w-full flex flex-col lg:flex-row min-h-[calc(100vh-4rem)]">
+    }" class="w-full flex flex-col lg:flex-row min-h-[calc(100vh-4rem)] lg:bg-[#111A2B]">
 
     <!-- 1. PANEL LATERAL IZQUIERDO: Mis proyectos (componente compartido con la sala de ensayo) -->
     {% include "components/demo_sessions.html" %}
 
     <!-- 2. CONTENEDOR PRINCIPAL: TOTALMENTE CENTRADO (Dropzone, Pistas y Botón de Acción) -->
-    <div class="flex-1 min-w-0 px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6 xl:px-12 xl:py-8 compact:py-4 flex flex-col items-center justify-center">
+    <!-- En escritorio es una "hoja" con la esquina redondeada apoyada sobre el marco oscuro (navbar + panel) -->
+    <div class="flex-1 min-w-0 bg-slate-100 dark:bg-slate-950 lg:rounded-tl-[1.75rem] px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6 xl:px-12 xl:py-8 compact:py-4 flex flex-col items-center justify-center">
         <div
             class="w-full max-w-4xl lg:max-w-5xl xl:max-w-6xl mx-auto space-y-4 xl:space-y-6 compact:space-y-3">
 
