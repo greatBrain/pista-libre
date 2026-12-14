@@ -65,3 +65,8 @@ Desktop.ini
 *.swp
 *.swo
 *.log
+
+# ============================================================================
+# Planes de mejora locales (documentos de trabajo, no se versionan)
+# ============================================================================
+improve-plans/

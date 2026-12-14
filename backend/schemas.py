@@ -10,6 +10,8 @@ class HealthResponse(BaseModel):
     status: str = Field(..., examples=["ok"])
     app_name: str = Field(..., examples=["Pista Libre API"])
     version: str = Field(..., examples=["0.1.0"])
+    # False mientras el modelo de Demucs se precarga al arrancar; en modo simulado siempre True
+    model_ready: bool = Field(..., examples=[True])
 
 
 class SessionStatus(str, Enum):

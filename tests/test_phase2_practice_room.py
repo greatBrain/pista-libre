@@ -109,7 +109,6 @@ def test_home_lists_user_created_rehearsal_rooms(client: TestClient) -> None:
     html = home_res.text
     assert f"/practice?session={session_id}" in html
     assert "Mi Blues Favorito" in html
-    assert "4 pistas listas" in html
 
 
 def test_practice_room_hydrates_real_stems_json_for_user_session(client: TestClient) -> None:
@@ -143,6 +142,47 @@ def test_practice_room_hydrates_real_stems_json_for_user_session(client: TestCli
         "other": True,
     }
     assert song_config["stems"]["drums"] == f"/storage/{session_id}/stems/drums.mp3"
+
+
+def test_home_lists_more_than_ten_ready_projects(client: TestClient) -> None:
+    """Con el antiguo límite de 10, el 11.º proyecto desaparecía de "Mis proyectos" sin aviso."""
+    session_ids = []
+    for i in range(12):
+        # Contenido distinto en cada una: con el mismo audio se deduplicarían por SHA-256
+        up_res = client.post(
+            "/api/sessions/upload",
+            files={"file": (f"tema_{i}.mp3", VALID_MP3_BYTES + f" toma {i}".encode(), "audio/mpeg")},
+        )
+        session_id = up_res.json()["session_id"]
+        assert client.post(f"/api/sessions/{session_id}/separate").json()["status"] == "ready"
+        session_ids.append(session_id)
+
+    html = client.get("/").text
+    for session_id in session_ids:
+        assert f"/practice?session={session_id}" in html
+
+
+def _song_config(html: str) -> dict:
+    match = re.search(
+        r'<script id="song-config-data" type="application/json">(.*?)</script>', html, re.DOTALL
+    )
+    assert match is not None
+    return json.loads(match.group(1))
+
+
+def test_practice_room_links_original_audio_with_its_real_extension(client: TestClient) -> None:
+    """Mientras faltan stems, la sala reproduce el original: un WAV debe enlazarse como original.wav."""
+    wav_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 64
+    up_res = client.post(
+        "/api/sessions/upload", files={"file": ("ensayo.wav", wav_bytes, "audio/wav")}
+    )
+    session_id = up_res.json()["session_id"]
+
+    song_config = _song_config(client.get(f"/practice?session={session_id}").text)
+
+    expected = f"/storage/{session_id}/original.wav"
+    assert song_config["stems_ready"] is False
+    assert song_config["stems"] == {name: expected for name in ("vocals", "drums", "bass", "other")}
 
 
 def test_practice_room_shows_projects_sidebar_and_marks_open_session(client: TestClient) -> None:

@@ -144,13 +144,23 @@ class StorageManager:
                 return candidate
         return None
 
-    def has_complete_stems(self, session_id: str) -> bool:
-        """Indica si la carpeta de la sesión contiene físicamente los 4 stems."""
-        stems_dir = self.storage_dir / session_id / "stems"
+    def find_original_audio(self, session_id: str) -> Optional[Path]:
+        """Ruta del audio original de una sesión con su extensión real (.mp3, .wav, .flac...), o None."""
+        return self._find_original_audio(self.storage_dir / session_id)
+
+    def _stems_dir_is_complete(self, stems_dir: Path) -> bool:
+        """True si stems_dir contiene los 4 stems y ninguno está vacío (0 bytes)."""
         try:
-            return stems_dir.is_dir() and all((stems_dir / s).is_file() for s in self.EXPECTED_STEMS)
+            return stems_dir.is_dir() and all(
+                (stems_dir / s).is_file() and (stems_dir / s).stat().st_size > 0
+                for s in self.EXPECTED_STEMS
+            )
         except OSError:
             return False
+
+    def has_complete_stems(self, session_id: str) -> bool:
+        """Indica si la carpeta de la sesión contiene físicamente los 4 stems, todos con contenido."""
+        return self._stems_dir_is_complete(self.storage_dir / session_id / "stems")
 
     def _index_existing_disk_sessions(self) -> None:
         """Reconcilia e indexa carpetas preexistentes en /storage que tengan stems completos pero no hash en SQLite."""
@@ -165,9 +175,7 @@ class StorageManager:
             session_id = entry.name
             stems_dir = entry / "stems"
             original_file = self._find_original_audio(entry)
-            if original_file is None or not stems_dir.is_dir():
-                continue
-            if not all((stems_dir / s).is_file() for s in self.EXPECTED_STEMS):
+            if original_file is None or not self._stems_dir_is_complete(stems_dir):
                 continue
 
             try:
@@ -198,6 +206,47 @@ class StorageManager:
                         )
             except Exception:
                 continue
+
+    INTERRUPTED_MESSAGE = "La separación se interrumpió. Vuelve a intentarlo."
+    _ORPHAN_STEM_DIRS: tuple[str, ...] = ("stems.tmp", "stems.old")
+
+    def recover_interrupted_sessions(self) -> int:
+        """Recuperación al arrancar el servidor, tras una caída o un reinicio.
+
+        1. Toda sesión que quedó en PROCESSING pasa a ERROR con un mensaje accionable: en un
+           proceso recién iniciado no hay ninguna separación en curso que pueda terminarla.
+        2. Se barren las carpetas stems.tmp/ y stems.old/ que deja una separación cortada a
+           medias (escritura atómica del paso 02); stems/ nunca se toca.
+
+        Debe llamarse solo al arrancar, antes de aceptar peticiones. Retorna cuántas sesiones
+        se recuperaron.
+        """
+        recovered = 0
+        for session in self.repository.list_by_status(SessionStatus.PROCESSING):
+            try:
+                self.update_session(
+                    session.session_id,
+                    status=SessionStatus.ERROR,
+                    error_message=self.INTERRUPTED_MESSAGE,
+                )
+                recovered += 1
+            except SessionNotFoundError:
+                # Su carpeta ya no existe: get_session acaba de purgar el registro (Self-Healing)
+                continue
+
+        try:
+            session_dirs = [entry for entry in self.storage_dir.iterdir() if entry.is_dir()]
+        except OSError:
+            session_dirs = []
+        for session_dir in session_dirs:
+            for name in self._ORPHAN_STEM_DIRS:
+                orphan = session_dir / name
+                if orphan.is_dir():
+                    shutil.rmtree(orphan, ignore_errors=True)
+
+        if recovered:
+            logger.warning("%d sesión(es) interrumpida(s) pasan a estado error.", recovered)
+        return recovered
 
     def validate_audio_file(self, upload_file: UploadFile) -> str:
         """Valida nombre, extensión normalizada y firma binaria del archivo.
@@ -416,8 +465,10 @@ class StorageManager:
 
         return None
 
-    def list_ready_sessions(self, limit: int = 10) -> list[SessionResponse]:
+    def list_ready_sessions(self, limit: int = 100) -> list[SessionResponse]:
         """Retorna las sesiones personalizadas READY verificando su integridad en disco.
+        El límite es solo una salvaguarda: en una app local hay pocas decenas de proyectos y
+        "Mis proyectos" debe mostrarlos todos (antes, con 10, el 11.º desaparecía sin aviso).
         Si el usuario borró manualmente carpetas en /storage, reconcilia SQLite sin lanzar errores 500.
         """
         try:

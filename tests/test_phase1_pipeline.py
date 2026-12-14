@@ -158,6 +158,33 @@ def test_audio_service_real_demucs_engine_orchestration(
         assert stem_file.stat().st_size > 0
 
 
+def test_common_stem_gain_preserves_balance_between_stems() -> None:
+    import torch
+
+    stems = ("vocals", "drums", "bass", "other")
+    # La batería supera ±1.0 (pico 2.0); el resto está dentro de rango (pico 0.5)
+    sources = {name: torch.full((2, 100), 0.5) for name in stems}
+    sources["drums"] = torch.full((2, 100), 2.0)
+
+    gain = AudioService._common_stem_gain(sources, stems)
+    scaled = {name: sources[name] * gain for name in stems}
+
+    assert gain == pytest.approx(1.0 / (1.01 * 2.0))
+    # Ninguna pista recorta
+    assert max(float(t.abs().max()) for t in scaled.values()) < 1.0
+    # Proporción batería/voz intacta (4:1), cosa que el rescale por pista rompía (≈2:1)
+    ratio = float(scaled["drums"].abs().max()) / float(scaled["vocals"].abs().max())
+    assert ratio == pytest.approx(4.0)
+
+
+def test_common_stem_gain_leaves_in_range_stems_untouched() -> None:
+    import torch
+
+    stems = ("vocals", "drums", "bass", "other")
+    sources = {name: torch.full((2, 100), 0.4) for name in stems}
+    assert AudioService._common_stem_gain(sources, stems) == 1.0
+
+
 def test_audio_service_marks_session_error_on_engine_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -183,6 +210,60 @@ def test_audio_service_marks_session_error_on_engine_failure(
     assert persisted.error_message is not None
     assert "CUDA out of memory" in persisted.error_message
 
+
+
+def test_encoding_failure_on_third_stem_leaves_no_stems(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un fallo al codificar la 3.ª pista no deja stems/ ni stems.tmp/ (escritura atómica)."""
+    import demucs.audio
+    import torch
+
+    monkeypatch.setattr(settings, "mock_demucs", False)
+    storage = StorageManager(storage_dir=tmp_path)
+    audio_service = AudioService(storage_manager=storage)
+
+    session = storage.create_session("corte.mp3")
+    storage.save_upload_file(session.session_id, _make_upload_file("corte.mp3", VALID_MP3_BYTES))
+
+    class FakeSeparator:
+        samplerate = 44100
+
+        def separate_audio_file(self, input_file: Path):
+            wav = torch.zeros((2, 4410), dtype=torch.float32)
+            return wav, {name: wav for name in AudioService.EXPECTED_STEMS}
+
+    real_encode = demucs.audio.encode_mp3
+    third_stem = AudioService.EXPECTED_STEMS[2]
+
+    def flaky_encode(wav, path, *args, **kwargs):
+        if Path(path).stem == third_stem:
+            raise OSError("No queda espacio en el disco")
+        return real_encode(wav, path, *args, **kwargs)
+
+    monkeypatch.setattr(demucs.audio, "encode_mp3", flaky_encode)
+    with patch.object(AudioService, "_get_separator", return_value=FakeSeparator()):
+        with pytest.raises(AudioProcessingError, match="No queda espacio"):
+            audio_service.separate_tracks(session.session_id)
+
+    session_dir = tmp_path / session.session_id
+    assert not (session_dir / "stems").exists()
+    assert not (session_dir / "stems.tmp").exists()
+    assert storage.get_session(session.session_id).status == SessionStatus.ERROR
+    assert not storage.has_complete_stems(session.session_id)
+
+
+def test_has_complete_stems_rejects_empty_file(tmp_path: Path) -> None:
+    storage = StorageManager(storage_dir=tmp_path)
+    session = storage.create_session("vacio.mp3")
+    stems_dir = tmp_path / session.session_id / "stems"
+    stems_dir.mkdir(parents=True)
+    for stem in ("vocals.mp3", "drums.mp3", "bass.mp3", "other.mp3"):
+        (stems_dir / stem).write_bytes(VALID_MP3_BYTES)
+    assert storage.has_complete_stems(session.session_id)
+
+    (stems_dir / "bass.mp3").write_bytes(b"")
+    assert not storage.has_complete_stems(session.session_id)
 
 # ============================================================================
 # 3. Pruebas de Integración de Endpoints Críticos (Upload -> Separate -> Download)

@@ -6,9 +6,13 @@ Responsabilidad:
 - Servir las vistas modulares del frontend como plantillas Jinja2.
 - Servir recursos estáticos (CSS, JS) y almacenamiento local de audio.
 - Exponer el endpoint de salud del sistema (/health).
+- Al arrancar (lifespan): recuperar las sesiones interrumpidas y precargar el modelo de Demucs.
 """
 import io
+import logging
+import threading
 import zipfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, Response, Depends
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,7 +24,27 @@ from backend.config import settings
 from backend.schemas import HealthResponse
 from backend.api.routes.sessions import router as sessions_router
 from backend.api.deps import get_storage_manager
+from backend.audio_service import AudioService
 from backend.storage_manager import StorageManager, SessionNotFoundError
+
+logger = logging.getLogger(__name__)
+
+
+# 0. Ciclo de vida: tareas de arranque antes de aceptar peticiones
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Se respeta el override de dependencias: los tests arrancan la app con un almacenamiento aislado
+    storage_factory = app.dependency_overrides.get(get_storage_manager, get_storage_manager)
+    try:
+        storage_factory().recover_interrupted_sessions()
+    except Exception:
+        logger.exception("No se pudieron recuperar las sesiones interrumpidas al arrancar.")
+
+    if not settings.mock_demucs:
+        # Hilo daemon: el servidor responde ya y el apagado no espera a una descarga de pesos en curso
+        threading.Thread(target=AudioService.preload_model, name="demucs-preload", daemon=True).start()
+    yield
+
 
 # 1. Instancia base de la aplicación
 app = FastAPI(
@@ -29,6 +53,7 @@ app = FastAPI(
     description="Backend minimalista para práctica musical y separación de pistas.",
     docs_url="/docs",
     redoc_url=None,
+    lifespan=lifespan,
 )
 
 # Registro de Routers
@@ -80,6 +105,7 @@ async def health_check() -> HealthResponse:
         status="ok",
         app_name=settings.app_name,
         version=settings.app_version,
+        model_ready=settings.mock_demucs or AudioService.is_model_loaded(),
     )
 
 # 6. Vistas del Frontend servidas por plantillas Jinja2
@@ -135,7 +161,11 @@ async def serve_practice(
             user_session = storage.get_session(session)
             title = Path(user_session.original_filename).stem.replace("_", " ").title()
             stems_dir = storage.storage_dir / user_session.session_id / "stems"
-            original_url = f"/storage/{user_session.session_id}/original.mp3"
+            # Reserva mientras falten stems: el original conserva su formato (WAV, FLAC...), no siempre MP3
+            original_file = storage.find_original_audio(user_session.session_id)
+            original_url = (
+                f"/storage/{user_session.session_id}/{original_file.name}" if original_file else ""
+            )
             stem_urls = user_session.stems.model_dump()
             real_stems = {name: (stems_dir / f"{name}.mp3").is_file() for name in STEM_NAMES}
             song_info = {
