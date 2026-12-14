@@ -1,0 +1,11 @@
+{# Fuente única de las 4 pistas que entrega Demucs (htdemucs): nombre visible, icono, color y nombre
+   del archivo de descarga (los que mapea /download en main.py). La importan el inicio, el diálogo de
+   descargas y la sala de ensayo, para que ninguna pantalla las llame o pinte distinto.
+   Uso: {% from "components/stems.html" import stems %}
+   `color` es el sufijo de los tokens de tema: bg-stem-{color}, text-stem-{color}. #}
+{% set stems = [
+    {'key': 'vocals', 'name': 'Voz', 'detail': 'Voz principal y coros', 'icon': '/assets/img/icons/voice-black.svg', 'color': 'vocals', 'file': 'voz.mp3'},
+    {'key': 'drums', 'name': 'Batería', 'detail': 'Batería y percusión', 'icon': '/assets/img/icons/drums-black.svg', 'color': 'drums', 'file': 'bateria.mp3'},
+    {'key': 'bass', 'name': 'Bajo', 'detail': 'Línea de bajo', 'icon': '/assets/img/icons/bass-black.svg', 'color': 'bass', 'file': 'bajo.mp3'},
+    {'key': 'other', 'name': 'Otros', 'detail': 'Guitarras, teclados y el resto', 'icon': '/assets/img/icons/piano-black.svg', 'color': 'other', 'file': 'otros.mp3'},
+] %}

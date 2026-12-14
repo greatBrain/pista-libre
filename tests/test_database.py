@@ -44,13 +44,16 @@ def client(storage: StorageManager) -> TestClient:
     app.dependency_overrides.clear()
 
 
-def _upload_and_separate(client: TestClient, filename: str, content: bytes = VALID_MP3_BYTES) -> tuple[str, dict]:
+def _upload_and_separate(
+    client: TestClient, separate_and_wait, filename: str, content: bytes = VALID_MP3_BYTES
+) -> tuple[str, int, dict]:
+    """Sube y separa. Retorna (id subido, código HTTP del POST /separate, sesión final)."""
     upload_id = client.post(
         "/api/sessions/upload", files={"file": (filename, content, "audio/mpeg")}
     ).json()["session_id"]
-    sep_res = client.post(f"/api/sessions/{upload_id}/separate")
-    assert sep_res.status_code == 200
-    return upload_id, sep_res.json()
+    code, session = separate_and_wait(client, upload_id)
+    assert session["status"] == "ready"
+    return upload_id, code, session
 
 
 # ============================================================================
@@ -150,9 +153,9 @@ def test_schema_migrations_upgrade_pre_versioning_database_keeping_rows(tmp_path
 
 
 def test_delete_session_removes_folder_record_and_listing(
-    client: TestClient, storage: StorageManager, tmp_path: Path
+    client: TestClient, storage: StorageManager, tmp_path: Path, separate_and_wait
 ) -> None:
-    session_id, _ = _upload_and_separate(client, "para_borrar.mp3")
+    session_id, _, _ = _upload_and_separate(client, separate_and_wait, "para_borrar.mp3")
     assert (tmp_path / session_id).is_dir()
 
     res = client.delete(f"/api/sessions/{session_id}")
@@ -188,11 +191,15 @@ def test_delete_session_never_touches_unregistered_or_invalid_paths(
 
 
 def test_uploading_same_audio_twice_returns_original_session(
-    client: TestClient, storage: StorageManager, tmp_path: Path
+    client: TestClient, storage: StorageManager, tmp_path: Path, separate_and_wait
 ) -> None:
-    first_id, first = _upload_and_separate(client, "original.mp3")
-    second_upload_id, second = _upload_and_separate(client, "copia_con_otro_nombre.mp3")
+    first_id, first_code, first = _upload_and_separate(client, separate_and_wait, "original.mp3")
+    second_upload_id, second_code, second = _upload_and_separate(
+        client, separate_and_wait, "copia_con_otro_nombre.mp3"
+    )
 
+    assert first_code == 202  # canción nueva: se encola
+    assert second_code == 200  # duplicado: se resuelve al instante, sin pasar por la cola
     assert first["session_id"] == first_id
     assert second["session_id"] == first_id  # el frontend debe usar este ID
     assert second["status"] == "ready"
@@ -200,7 +207,7 @@ def test_uploading_same_audio_twice_returns_original_session(
     assert [s.session_id for s in storage.list_ready_sessions()] == [first_id]
 
     # Un audio distinto sí crea su propia sesión
-    other_id, other = _upload_and_separate(client, "otra.mp3", VALID_MP3_BYTES + b" distinta")
+    other_id, _, other = _upload_and_separate(client, separate_and_wait, "otra.mp3", VALID_MP3_BYTES + b" distinta")
     assert other["session_id"] == other_id != first_id
 
 

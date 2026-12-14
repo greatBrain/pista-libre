@@ -1,0 +1,102 @@
+"""Página de inicio (UI-03): lo que la interfaz promete coincide con lo que el servidor hace."""
+
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.api.deps import get_storage_manager
+from backend.main import STEM_FILE_MAP, app
+from backend.storage_manager import StorageManager
+
+
+@pytest.fixture()
+def home_html(tmp_path: Path) -> str:
+    app.dependency_overrides[get_storage_manager] = lambda: StorageManager(storage_dir=tmp_path)
+    try:
+        return TestClient(app).get("/").text
+    finally:
+        app.dependency_overrides.clear()
+
+
+def _decision_dialog(html: str) -> str:
+    start = html.index('<dialog aria-labelledby="decision-title"')
+    return html[start:html.index("</dialog>", start)]
+
+
+def test_link_source_is_shown_disabled_until_it_exists(home_html: str) -> None:
+    """La descarga por enlace (paso 12) no existe aún: la pestaña no puede parecer usable."""
+    tab = re.search(r'<button[^>]*id="source-tab-url"[^>]*>', home_html).group(0)
+    assert " disabled" in tab and 'aria-disabled="true"' in tab
+    assert "Próximamente" in home_html
+    assert 'id="audio-url-input"' not in home_html  # sin campo que no hace nada
+
+
+def test_every_download_in_the_result_dialog_is_served_by_the_server(home_html: str) -> None:
+    dialog = _decision_dialog(home_html)
+    files = re.findall(r"'/download/([^'?]+)'", dialog)
+    assert sorted(files) == sorted([*STEM_FILE_MAP, "stems-completos.zip"])
+    assert "Audio HQ" not in dialog  # nada de etiquetas que no corresponden a un dato real
+
+
+def test_stems_use_one_name_each_across_the_page(home_html: str) -> None:
+    """Las 4 pistas se llaman igual en la tarjeta y en el diálogo (antes: Voz / Voz Principal, Bajo / Bajo Eléctrico)."""
+    dialog = _decision_dialog(home_html)
+    card = home_html.split('aria-label="Pistas que obtendrás"')[1].split("</ul>")[0]
+    for name in ("Voz", "Batería", "Bajo", "Otros"):
+        assert f">{name}</span>" in card
+        assert f">{name}</span>" in dialog
+    for old in ("Voz Principal", "Bajo Eléctrico", "Otros (Teclados/Guitarra)"):
+        assert old not in home_html
+
+
+def test_projects_panel_partial_lists_the_new_project(tmp_path, monkeypatch, separate_and_wait) -> None:
+    """Al terminar una separación, el Inicio pide /partials/projects para mostrar el proyecto sin recargar."""
+    from fastapi.testclient import TestClient
+
+    from backend.api.deps import get_audio_service, get_storage_manager
+    from backend.audio_service import AudioService
+    from backend.config import settings
+    from backend.main import app
+    from backend.storage_manager import StorageManager
+
+    monkeypatch.setattr(settings, "mock_demucs", True)
+    storage = StorageManager(storage_dir=tmp_path)
+    app.dependency_overrides[get_storage_manager] = lambda: storage
+    app.dependency_overrides[get_audio_service] = lambda: AudioService(storage_manager=storage)
+    try:
+        with TestClient(app) as client:
+            assert "No hay proyectos" in client.get("/partials/projects").text
+            up = client.post("/api/sessions/upload", files={"file": ("nueva_toma.mp3", b"ID3\x04\x00\x00\x00\x00\x00\x00toma", "audio/mpeg")})
+            session_id = up.json()["session_id"]
+            separate_and_wait(client, session_id)
+            panel = client.get("/partials/projects").text
+    finally:
+        app.dependency_overrides.clear()
+
+    assert '<aside id="projects-panel" aria-label="Mis proyectos"' in panel
+    assert "<html" not in panel  # solo el panel, no la página
+    assert f'href="/practice?session={session_id}"' in panel
+    assert "Nueva Toma" in panel
+
+
+def test_home_alpine_component_survives_html_parsing(home_html: str) -> None:
+    """El componente del Inicio vive en un atributo x-data entre comillas dobles: una comilla doble dentro
+    del código lo corta y el resto se pinta como texto. Se comprueba como lo lee el navegador."""
+    from html.parser import HTMLParser
+
+    values: list[str] = []
+
+    class Collector(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            values.extend(v for k, v in attrs if k == "x-data" and v)
+
+    Collector().feed(home_html)
+    component = next((v for v in values if "startSeparation" in v), "")
+    assert "async refreshProjects()" in component
+    assert component.rstrip().endswith("}")
+    assert "this.failSeparation(err);" in component.split("async startSeparation()")[1]
+    # Ningún componente de la página (cabecera, panel, inicio) queda cortado
+    assert len(values) >= 3
+    assert all(v.rstrip().endswith(("}", ")")) for v in values)

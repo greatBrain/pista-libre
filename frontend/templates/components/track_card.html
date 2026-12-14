@@ -1,115 +1,55 @@
-{# Macro reutilizable para renderizar cada pista de audio con diseño compacto, profesional y accesible #}
-{# accent_text: clase de texto de Tailwind que define el color del stem (ej: text-blue-500) #}
-{% macro render_track(key, name, subtitle, icon_path, accent_text, volume=75) %}
+{# Una pista de la sala, como fila de DAW: cabecera compacta (color, icono, nombre, M/S, volumen) y carril
+   con la forma de onda (clic para saltar). `stem` viene de components/stems.html.
+   Usa el estado de practiceRoom() en app.js: tracks[key], isTrackDimmed, toggleMute/Solo, playbackProgress. #}
+{% macro render_track(stem) %}
+{% set key = stem.key %}
+<div class="relative flex-1 min-h-[84px] flex flex-col md:flex-row" role="group" aria-label="Pista {{ stem.name }}">
 
-{# Derivar clases de tono según el accent para el contenedor del icono y el borde lateral #}
-{% if 'blue' in accent_text %}
-  {% set icon_bg = 'bg-blue-600 border-blue-700/80 text-white' %}
-  {% set left_bar = 'bg-blue-600' %}
-{% elif 'teal' in accent_text %}
-  {% set icon_bg = 'bg-teal-600 border-teal-700/80 text-white' %}
-  {% set left_bar = 'bg-teal-600' %}
-{% elif 'purple' in accent_text %}
-  {% set icon_bg = 'bg-indigo-600 border-indigo-700/80 text-white' %}
-  {% set left_bar = 'bg-indigo-600' %}
-{% elif 'rose' in accent_text %}
-  {% set icon_bg = 'bg-rose-600 border-rose-700/80 text-white' %}
-  {% set left_bar = 'bg-rose-600' %}
-{% else %}
-  {% set icon_bg = 'bg-slate-700 border-slate-800 text-white' %}
-  {% set left_bar = 'bg-slate-600' %}
-{% endif %}
-
-<div class="relative bg-slate-100/85 hover:bg-white border border-slate-400/50 dark:bg-slate-800/60 dark:hover:bg-slate-800 dark:border-slate-700 hover:border-blue-400/55 rounded-xl p-3.5 sm:p-4 lg:py-4 lg:px-5 xl:px-6 flex flex-col md:flex-row md:items-center justify-between gap-3.5 md:gap-5 lg:gap-6 overflow-hidden shadow-[0_1px_3px_rgba(15,23,42,0.06)] hover:shadow-[0_4px_12px_rgba(15,23,42,0.08)] transition-all duration-150 sm:min-h-[100px] md:min-h-[124px] lg:min-h-[132px] xl:min-h-[138px]"
-    :class="{'opacity-45 grayscale-[20%]': isTrackDimmed('{{ key }}')}">
-
-    <!-- Acento lateral de color de stem: barra fina integrada -->
-    <div class="absolute left-0 top-2 bottom-2 w-1 {{ left_bar }} rounded-r-full"></div>
-
-    <!-- Nombre e Información del Instrumento con Icono Oficial (En móvil: fila compacta con Mute/Solo a la derecha) -->
-    <div
-        class="pl-2 w-full md:w-48 lg:w-56 xl:w-64 shrink-0 flex items-center justify-between md:justify-start gap-3">
-        <div class="flex items-center gap-3.5 min-w-0">
-            <!-- Contenedor del icono con tono del stem -->
-            <div class="w-12 h-12 sm:w-13 sm:h-13 lg:w-14 lg:h-14 rounded-full {{ icon_bg }} border flex items-center justify-center p-2.5 shrink-0 shadow-xs">
-                <img src="{{ icon_path }}" alt="{{ name }}" class="w-full h-full object-contain brightness-0 invert opacity-95">
+    <!-- Cabecera de la pista -->
+    <div class="relative md:w-64 2xl:w-72 shrink-0 flex items-center gap-3 pl-5 pr-4 py-3 md:border-r border-ink/[0.08]">
+        <span class="absolute left-0 inset-y-0 w-1 bg-stem-{{ stem.color }} transition-opacity"
+            :class="isTrackDimmed('{{ key }}') ? 'opacity-30' : ''" aria-hidden="true"></span>
+        <span class="w-10 h-10 shrink-0 rounded-full bg-stem-{{ stem.color }} grid place-items-center p-2.5 transition-opacity"
+            :class="isTrackDimmed('{{ key }}') ? 'opacity-40' : ''" aria-hidden="true">
+            <img src="{{ stem.icon }}" alt="" class="w-full h-full object-contain invert">
+        </span>
+        <div class="flex-1 min-w-0">
+            <div class="flex items-center justify-between gap-2">
+                <p class="text-[15px] font-semibold text-ink truncate" title="{{ stem.detail }}">{{ stem.name }}</p>
+                <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" @click="toggleMute('{{ key }}')"
+                        :aria-pressed="tracks.{{ key }}.muted.toString()" aria-label="Silenciar {{ stem.name }}" title="Silenciar"
+                        class="w-8 h-8 rounded-md text-xs font-bold transition-colors cursor-pointer"
+                        :class="tracks.{{ key }}.muted ? 'bg-ink text-window' : 'bg-ink/[0.08] text-ink-2 dark:text-ink/75 hover:bg-ink/15 hover:text-ink'">M</button>
+                    <button type="button" @click="toggleSolo('{{ key }}')"
+                        :aria-pressed="tracks.{{ key }}.solo.toString()" aria-label="Solo de {{ stem.name }}" title="Solo"
+                        class="w-8 h-8 rounded-md text-xs font-bold transition-colors cursor-pointer"
+                        :class="tracks.{{ key }}.solo ? 'bg-accent text-white' : 'bg-ink/[0.08] text-ink-2 dark:text-ink/75 hover:bg-ink/15 hover:text-ink'">S</button>
+                </div>
             </div>
-            <div class="min-w-0 space-y-0.5">
-                <p class="text-sm sm:text-base lg:text-[17px] font-bold text-slate-900 dark:text-slate-100 leading-snug truncate">{{ name }}</p>
-                <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate font-medium">{{ subtitle }}</p>
+            <div class="mt-2 flex items-center gap-2.5">
+                <input type="range" min="0" max="100" x-model="tracks.{{ key }}.volume"
+                    @input="updateTrackVolume('{{ key }}')" :disabled="tracks.{{ key }}.muted"
+                    aria-label="Volumen de {{ stem.name }}" class="flex-1 min-w-0 cursor-pointer"
+                    :style="`--range-color: var(--c-stem-{{ stem.color }}); --range-fill: ${tracks.{{ key }}.volume}%`">
+                <span class="w-10 shrink-0 text-right text-xs font-medium text-ink-2 tabular-nums"
+                    x-text="tracks.{{ key }}.muted ? 'Mudo' : tracks.{{ key }}.volume + ' %'"></span>
             </div>
-        </div>
-
-        <!-- Grupo de botones Silenciar / Solo (Visible en móvil < md al lado del título) -->
-        <div class="md:hidden inline-flex items-center gap-1 rounded-xl bg-slate-200/70 dark:bg-slate-900/70 p-1 text-xs font-semibold text-slate-700 dark:text-slate-300 dark:border-slate-700 border border-slate-300/70 shrink-0">
-            <button type="button" @click="toggleMute('{{ key }}')"
-                class="px-2.5 py-1 rounded-lg transition-all duration-150 cursor-pointer"
-                :class="tracks.{{ key }}.muted ? 'bg-[#0B121E] text-white font-bold shadow-2xs dark:bg-white dark:text-slate-900' : 'text-slate-700 hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white'">
-                M
-            </button>
-            <button type="button" @click="toggleSolo('{{ key }}')"
-                class="px-2.5 py-1 rounded-lg transition-all duration-150 cursor-pointer"
-                :class="tracks.{{ key }}.solo ? 'bg-blue-600 text-white font-bold shadow-2xs' : 'text-slate-700 hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white'">
-                S
-            </button>
         </div>
     </div>
 
-    <!-- Representación de Waveform Dinámico Proporcional (Click-to-seek activo) -->
-    {# min-w-0: permite que el waveform ceda espacio a los controles cuando el área es estrecha (p. ej. con el panel lateral) #}
-    <div @click="seekFromWaveform($event)" title="Haz clic para saltar a esta posición" data-waveform
-        {# Desde md (fila horizontal) el waveform se estira a todo el alto de la tarjeta (md:self-stretch) #}
-        class="flex-1 min-w-0 h-10 sm:h-11 md:h-auto md:self-stretch flex items-center justify-center px-2.5 sm:px-3.5 lg:px-4 md:py-2 rounded-lg bg-slate-100/90 border border-slate-200/80 dark:bg-slate-900/60 dark:border-slate-700 cursor-pointer">
-        <div
-            class="w-full flex items-center justify-between h-8 sm:h-9 md:h-full overflow-hidden">
-            {# 98 barras de onda de audio de alta resolución con alturas variadas #}
-            {% set heights = [
-            20, 35, 55, 80, 45, 95, 60, 30, 85, 70, 40, 25, 65, 90, 75, 45,
-            80, 55, 30, 60, 20, 15, 50, 85, 100, 70, 40, 35, 80, 60, 45, 25,
-            70, 95, 75, 35, 60, 30, 45, 20, 55, 75, 90, 65, 40, 80, 50, 25,
-            65, 85, 100, 75, 40, 30, 60, 45, 70, 85, 55, 35, 50, 25, 40, 20,
-            35, 60, 85, 95, 70, 45, 65, 80, 50, 30, 65, 85, 60, 35, 55, 30,
-            45, 20, 35, 60, 85, 70, 40, 65, 90, 50, 25, 40, 65, 85, 55, 30, 45, 20
-            ] %}
-            {% for h in heights %}
-            {% set bar_pct = ((loop.index0 / loop.length) * 100) | round(1) %}
-            {# Barras elásticas (1px – 2.5px) y separación repartida por justify-between: siguen visibles aunque el área se estreche #}
-            <span class="flex-1 min-w-px max-w-[2px] sm:max-w-[2.5px] rounded-full transition-opacity duration-75 {{ accent_text }}"
-                :class="playbackProgress >= {{ bar_pct }} ? 'opacity-100' : 'opacity-30'"
-                style="height: {{ h }}%; background-color: currentColor;"></span>
-            {% endfor %}
-        </div>
-    </div>
-
-    <!-- Controles: Silenciar/Solo (Desktop) + Control de Ganancia / Volumen -->
-    <div
-        class="flex flex-col items-center justify-center gap-3 sm:gap-4 lg:gap-5 shrink-0 pt-2.5 md:pt-0 border-t md:border-t-0 border-slate-200/80 dark:border-slate-700">
-        <!-- Grupo de botones Silenciar / Solo (Desktop >= md) -->
-        <div class="hidden md:inline-flex items-center gap-1 rounded-xl bg-slate-200/70 dark:bg-slate-900/70 p-1 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300 dark:border-slate-700 border border-slate-300/75">
-            <button type="button" @click="toggleMute('{{ key }}')"
-                class="px-2.5 sm:px-3 py-1 rounded-lg transition-all duration-150 cursor-pointer"
-                :class="tracks.{{ key }}.muted ? 'bg-[#0B121E] text-white font-bold shadow-2xs dark:bg-white dark:text-slate-900' : 'text-slate-700 hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white'">
-                Silenciar
-            </button>
-            <button type="button" @click="toggleSolo('{{ key }}')"
-                class="px-2.5 sm:px-3 py-1 rounded-lg transition-all duration-150 cursor-pointer"
-                :class="tracks.{{ key }}.solo ? 'bg-blue-600 text-white font-bold shadow-2xs' : 'text-slate-700 hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white'">
-                Solo
-            </button>
-        </div>
-
-        <!-- Slider de Ganancia / Volumen Compacto y Claro -->
-        <div class="flex items-center gap-2.5 w-full md:w-28 lg:w-32 xl:w-36">
-            <svg class="w-4 h-4 sm:w-5 sm:h-5 text-slate-600 dark:text-slate-400 shrink-0" fill="none" stroke="currentColor"
-                stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round"
-                    d="M15.536 8.464a5 5 0 010 7.072M12 6l-4 4H4v4h4l4 4V6z" />
-            </svg>
-            <input type="range" min="0" max="100" x-model="tracks.{{ key }}.volume"
-                @input="updateTrackVolume('{{ key }}')" :disabled="tracks.{{ key }}.muted"
-                class="w-full cursor-pointer accent-blue-600 h-2 rounded-lg bg-slate-200 dark:bg-slate-700">
-            <span class="text-xs font-mono font-semibold text-slate-700 dark:text-slate-300 w-10 text-right shrink-0 tabular-nums"
-                x-text="tracks.{{ key }}.muted ? 'MUTE' : tracks.{{ key }}.volume + '%'">{{ volume }}%</span>
+    <!-- Carril con la forma de onda -->
+    <div class="flex-1 min-w-0 h-16 md:h-auto px-3 py-3 transition-opacity" :class="isTrackDimmed('{{ key }}') ? 'opacity-40' : ''">
+        {# data-waveform: app.js mide este cuadro para colocar el cabezal y dibuja en sus dos lienzos los picos
+           reales de la pista (GET /api/sessions/{id}/waveform): uno atenuado entero y otro recortado hasta la
+           posición actual, así que avanzar la reproducción no redibuja nada. El clic salta a esa posición. #}
+        <div data-waveform data-stem="{{ key }}" @click="seekFromWaveform($event)" title="Clic para saltar a esta posición"
+            class="relative w-full h-full cursor-pointer text-stem-{{ stem.color }}">
+            <span x-show="!wavesReady" class="absolute inset-x-0 top-1/2 h-px -mt-px bg-current opacity-30" aria-hidden="true"></span>
+            <div class="absolute inset-0 transition-opacity duration-500" :class="wavesReady ? 'opacity-100' : 'opacity-0'" aria-hidden="true">
+                <canvas class="absolute inset-0 w-full h-full opacity-40 dark:opacity-30"></canvas>
+                <canvas class="absolute inset-0 w-full h-full" :style="`clip-path: inset(0 ${100 - playbackProgress}% 0 0)`"></canvas>
+            </div>
         </div>
     </div>
 </div>

@@ -4,21 +4,30 @@ Responsabilidad:
 - Recibir archivos de audio cargados por el usuario.
 - Delegar la validación y el almacenamiento al StorageManager.
 - Eliminar sesiones (carpeta en disco + registro en SQLite).
-- Manejar códigos de estado HTTP semánticos (201, 204, 400, 413, 404).
+- Cancelar una separación en espera o en curso.
+- Servir la forma de onda de las 4 pistas para la sala de ensayo.
+- Manejar códigos de estado HTTP semánticos (201, 202, 204, 400, 404, 409, 413, 503, 507).
 """
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 
 from backend.api.deps import get_audio_service, get_storage_manager
-from backend.audio_service import AudioProcessingError, AudioService
+from backend.config import settings
+from backend.waveform import WaveformError, load_or_compute
+from backend.audio_service import AudioProcessingError, AudioService, NothingToCancelError
 from backend.progress import progress_registry
-from backend.schemas import SessionResponse
+from backend.schemas import SessionResponse, SessionStatus
+import logging
+
 from backend.storage_manager import (
     StorageManager,
     FileSizeExceededError,
     FileValidationError,
+    InsufficientStorageError,
     SessionNotFoundError,
     StorageError,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/sessions", tags=["Sesiones de Ensayo"])
 
@@ -28,32 +37,51 @@ router = APIRouter(prefix="/sessions", tags=["Sesiones de Ensayo"])
     response_model=SessionResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Cargar y validar un archivo de audio",
+    responses={507: {"description": "El servidor no tiene espacio libre en disco"}},
 )
-async def upload_audio_session(
+def upload_audio_session(
     file: UploadFile = File(..., description="Pista de audio a separar (.mp3, .wav, .flac, .aac, .m4a, .ogg)"),
     storage: StorageManager = Depends(get_storage_manager),
 ) -> SessionResponse:
-    """Valida el archivo de audio recibido, inicializa la sesión en disco y guarda el archivo."""
+    """Valida el archivo de audio recibido, inicializa la sesión en disco y guarda el archivo.
+
+    Orden: espacio libre → extensión y firma → guardar (con límite de tamaño) → análisis con ffprobe
+    (legible, con audio, duración entre 0 y el máximo). Es síncrona (threadpool) porque escribe en
+    disco y lanza ffprobe, que bloquean. Si el archivo se rechaza tras crear la sesión, la sesión se
+    borra: un rechazo no deja carpetas ni registros huérfanos.
+    """
+    session = None
     try:
+        storage.ensure_free_disk_space()
         storage.validate_audio_file(file)
         session = storage.create_session(file.filename or "audio_desconocido")
         storage.save_upload_file(session.session_id, file)
+        storage.validate_saved_audio(session.session_id)
         return session
-    except FileSizeExceededError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=str(exc),
-        )
-    except FileValidationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
     except StorageError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error interno en el almacenamiento: {str(exc)}",
-        )
+        if session is not None:
+            _discard_rejected_session(storage, session.session_id)
+        raise _upload_http_error(exc) from exc
+
+
+def _discard_rejected_session(storage: StorageManager, session_id: str) -> None:
+    try:
+        storage.delete_session(session_id)
+    except StorageError:
+        logger.exception("No se pudo borrar la sesión rechazada %s", session_id)
+
+
+def _upload_http_error(exc: StorageError) -> HTTPException:
+    if isinstance(exc, InsufficientStorageError):
+        return HTTPException(status_code=status.HTTP_507_INSUFFICIENT_STORAGE, detail=str(exc))
+    if isinstance(exc, FileSizeExceededError):
+        return HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc))
+    if isinstance(exc, FileValidationError):
+        return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail=f"Error interno en el almacenamiento: {str(exc)}",
+    )
 
 
 @router.get(
@@ -77,10 +105,49 @@ async def get_session_status(
             detail=str(exc),
         )
 
+    # Solo con la separación en marcha: al terminar, la sesión pasa a READY/ERROR un instante antes
+    # de que se borre su progreso en memoria, y ese resto no debe filtrarse en la respuesta
+    if session.status not in (SessionStatus.QUEUED, SessionStatus.PROCESSING):
+        return session
     current = progress_registry.get(session_id)
     if current is None:
         return session
     return session.model_copy(update={"progress": round(current.fraction, 4), "phase": current.phase})
+
+
+@router.get(
+    "/{session_id}/waveform",
+    summary="Forma de onda de las 4 pistas (picos de amplitud) para la sala de ensayo",
+)
+def get_session_waveform(
+    session_id: str,
+    storage: StorageManager = Depends(get_storage_manager),
+) -> dict:
+    """Devuelve {"peaks": {"vocals": [...], ...}} con valores 0..1 sin normalizar.
+
+    Se calcula la primera vez (FFmpeg) y queda guardada junto a las pistas. Es síncrona a propósito:
+    FastAPI la ejecuta en el threadpool y no bloquea el bucle de eventos mientras decodifica.
+    """
+    try:
+        storage.get_session(session_id)
+    except SessionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    if not storage.has_complete_stems(session_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="La sesión todavía no tiene sus 4 pistas",
+        )
+    try:
+        peaks = load_or_compute(
+            storage.storage_dir / session_id / "stems", timeout=settings.waveform_timeout_seconds
+        )
+    except (WaveformError, OSError) as exc:
+        logger.warning("Forma de onda no disponible para %s: %s", session_id, exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo calcular la forma de onda",
+        )
+    return {"peaks": peaks}
 
 
 @router.delete(
@@ -112,15 +179,24 @@ def delete_session(
     "/{session_id}/separate",
     response_model=SessionResponse,
     status_code=status.HTTP_200_OK,
-    summary="Ejecutar la separación del audio en pistas (stems) para una sesión existente",
+    summary="Pedir la separación del audio en pistas (stems); se procesa en segundo plano",
+    responses={202: {"model": SessionResponse, "description": "Encolada: consultar GET /sessions/{id}"}},
 )
 def separate_session_audio(
     session_id: str,
+    response: Response,
     audio_service: AudioService = Depends(get_audio_service),
 ) -> SessionResponse:
-    """Delega al AudioService la separación en 4 stems y retorna la sesión actualizada."""
+    """Responde al instante.
+
+    - 200: la sesión ya estaba separada, o es un duplicado de otra ya separada (se retorna esa).
+    - 202: la separación queda en la cola (o ya lo estaba); el progreso se consulta con GET.
+    """
     try:
-        return audio_service.separate_tracks(session_id)
+        session = audio_service.enqueue_separation(session_id)
+        if session.status in (SessionStatus.QUEUED, SessionStatus.PROCESSING):
+            response.status_code = status.HTTP_202_ACCEPTED
+        return session
     except SessionNotFoundError as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -136,3 +212,31 @@ def separate_session_audio(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(error),
         )
+
+
+@router.post(
+    "/{session_id}/cancel",
+    response_model=SessionResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Cancelar la separación de una sesión (en espera o en curso)",
+    responses={
+        404: {"description": "La sesión no existe"},
+        409: {"description": "La sesión no se está separando: no hay nada que cancelar"},
+    },
+)
+def cancel_session_separation(
+    session_id: str,
+    audio_service: AudioService = Depends(get_audio_service),
+) -> SessionResponse:
+    """Pide cancelar la separación y responde al instante (202).
+
+    Si esperaba en la cola, la sesión ya vuelve en "pending". Si estaba separándose, vuelve tal
+    cual y pasará a "pending" en pocos segundos, cuando Demucs termine el segmento en curso: el
+    cliente lo sabe consultando GET /sessions/{id}.
+    """
+    try:
+        return audio_service.cancel_separation(session_id)
+    except SessionNotFoundError as error:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error))
+    except NothingToCancelError as error:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))

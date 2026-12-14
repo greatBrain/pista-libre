@@ -1,168 +1,137 @@
-<!-- ============================================================ -->
-<!-- PANEL LATERAL OSCURO: MIS PROYECTOS                          -->
-<!-- Compartido por Inicio (/) y Sala de ensayo (/practice).      -->
-<!-- Contexto: user_sessions; opcional: active_session_id.        -->
-<!-- ============================================================ -->
+{# ============================================================
+   PANEL LATERAL: MIS PROYECTOS
+   Compartido por Inicio (/) y Sala de ensayo (/practice).
+   Contexto: user_sessions; opcional: active_session_id.
+   Estilo: lista de navegación de una barra lateral GNOME (filas planas; la seleccionada,
+   sombreada) y, para borrar, un diálogo de confirmación nativo (<dialog>) en lugar de confirm().
+   ============================================================ #}
 {% set current_session_id = active_session_id | default(none) %}
-{# En la sala el panel es más estrecho y solo va al lado desde xl: la consola multitrack necesita
-   el ancho (por debajo de xl el panel pasa debajo de la consola, como en móvil). #}
-{# Mismo ancho, padding y tarjetas en ambas páginas (referencia: Inicio).
-   Solo cambia DESDE QUÉ ANCHO va al lado: en la sala, desde 1440px, porque con menos espacio la
-   consola multitrack recorta sus controles; por debajo, el panel va bajo la consola. #}
+{# Mismo ancho y filas en ambas páginas. Solo cambia DESDE QUÉ ANCHO va al lado: en la sala, desde
+   1280px (xl), porque la consola multitrack necesita el ancho; por debajo, el panel va bajo la consola. #}
 {% if active_tab == 'practice' %}
-  {% set aside_layout = 'order-last min-[1440px]:order-first border-t min-[1440px]:border-t-0 min-[1440px]:w-[400px] 2xl:w-[440px] min-[1440px]:shrink-0 min-[1440px]:h-[calc(100vh-4rem)] min-[1440px]:sticky min-[1440px]:top-0 min-[1440px]:self-start min-[1440px]:overflow-y-auto' %}
+  {% set aside_layout = 'order-last xl:order-first border-t xl:border-t-0 xl:border-r xl:w-80 xl:shrink-0 xl:h-[calc(100vh-3.5rem)] xl:sticky xl:top-0 xl:self-start xl:overflow-y-auto' %}
 {% else %}
-  {% set aside_layout = 'border-b lg:border-b-0 lg:w-96 xl:w-[400px] 2xl:w-[440px] lg:shrink-0 lg:h-[calc(100vh-4rem)] lg:sticky lg:top-0 lg:self-start lg:overflow-y-auto' %}
+  {% set aside_layout = 'border-b lg:border-b-0 lg:border-r lg:w-72 xl:w-80 lg:shrink-0 lg:h-[calc(100vh-3.5rem)] lg:sticky lg:top-0 lg:self-start lg:overflow-y-auto' %}
 {% endif %}
-<aside aria-label="Mis proyectos"
-    class="w-full bg-[#111A2B] border-white/[0.06] p-3.5 sm:p-4 lg:p-5 xl:p-6 flex flex-col justify-start overflow-hidden {{ aside_layout }}">
-<div class="flex flex-col h-full justify-between space-y-3 lg:space-y-4">
-    <div id="recientes" x-data="{ open: true }" class="pt-3 mt-2">
-        <button type="button" @click="open = !open"
-            class="w-full flex items-center justify-between cursor-pointer group text-left focus:outline-none pb-4">
-            <h2
-                class="text-lg font-bold text-slate-100 group-hover:text-blue-300 transition-colors tracking-tight flex items-center gap-2.5">
-                <!-- Icono: carpeta con nota musical (archivo de proyectos) -->
-                <svg class="w-6 h-6 text-slate-300 group-hover:text-blue-300 transition-colors shrink-0" fill="none" stroke="currentColor" stroke-width="1.8"
-                    stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.38a1.5 1.5 0 0 1 1.06.44L11.5 8h8A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" />
-                    <path d="M13.5 15.6V11l2.5-.8" />
-                    <circle cx="12" cy="15.6" r="1.5" />
-                </svg>
-                <span>Mis proyectos</span>
-                {% if user_sessions %}
-                <span class="min-w-[1.5rem] px-2 py-0.5 rounded-full bg-white/[0.08] text-xs font-semibold text-slate-300 tabular-nums text-center">{{ user_sessions | length }}</span>
-                {% endif %}
-                <img src="/assets/img/icons/dropdown-arrow.svg" alt=""
-                    class="w-4 h-4 transition-transform duration-200 filter invert opacity-60"
-                    :class="open ? 'rotate-0' : '-rotate-90'">
-            </h2>
-        </button>
+<aside id="projects-panel" aria-label="Mis proyectos"
+    class="w-full bg-sidebar border-ink/10 px-3 py-3 lg:py-4 {{ aside_layout }}"
+    x-data="{
+        open: true,
+        // Proyecto que se va a borrar (lo rellena askDelete desde el botón de su fila)
+        target: { id: '', name: '', active: false },
+        deleting: false,
+        deleteError: '',
+        askDelete(button) {
+            const { sessionId, sessionName, sessionActive } = button.dataset;
+            this.target = { id: sessionId, name: sessionName, active: sessionActive === 'true' };
+            this.deleteError = '';
+            this.$refs.deleteDialog.showModal();
+        },
+        async confirmDelete() {
+            this.deleting = true;
+            this.deleteError = '';
+            try {
+                const res = await fetch('/api/sessions/' + encodeURIComponent(this.target.id), { method: 'DELETE' });
+                if (res.ok || res.status === 404) {
+                    // Si se borra la sala abierta, salir de ella; si no, solo refrescar la lista
+                    if (this.target.active) { window.location.href = '/practice'; } else { window.location.reload(); }
+                    return;
+                }
+                this.deleteError = 'No se pudo eliminar el proyecto. Inténtalo de nuevo.';
+            } catch (err) {
+                this.deleteError = 'No se pudo conectar con el servidor. Comprueba que Pista Libre sigue en marcha.';
+            }
+            this.deleting = false;
+        },
+    }">
 
-        <div x-show="open" x-transition.duration.200ms class="space-y-2.5">
+    <!-- Encabezado plegable de la lista -->
+    <button type="button" @click="open = !open" :aria-expanded="open.toString()" aria-controls="projects-list"
+        class="w-full h-10 px-2 mb-1 flex items-center justify-between gap-2 rounded-lg text-left hover:bg-ink/5 transition-colors cursor-pointer">
+        <span class="flex items-center gap-2 min-w-0">
+            <h2 class="text-[15px] font-semibold text-ink truncate">Mis proyectos</h2>
             {% if user_sessions %}
+            <span class="min-w-[1.375rem] h-[1.375rem] px-1.5 rounded-full bg-ink/10 text-xs font-semibold text-ink-2 tabular-nums grid place-items-center">{{ user_sessions | length }}</span>
+            {% endif %}
+        </span>
+        <svg class="w-4 h-4 shrink-0 text-ink-2 transition-transform duration-200" :class="open ? '' : '-rotate-90'"
+            fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+        </svg>
+    </button>
+
+    <div id="projects-list" x-show="open" x-transition.opacity.duration.150ms>
+        {% if user_sessions %}
+        <ul role="list" class="space-y-0.5">
             {% for u_session in user_sessions %}
             {% set display_name = u_session.original_filename.rsplit('.', 1)[0] | replace('_', ' ') | title %}
+            {% set words = display_name.split() %}
+            {% set initials = ((words[0][0] if words else '♪') ~ (words[1][0] if words | length > 1 else '')) | upper %}
             {% set is_active = u_session.session_id == current_session_id %}
-            <div class="relative group/card">
-            <a href="/practice?session={{ u_session.session_id }}"
-                title="{{ 'Sala abierta: ' if is_active else 'Abrir sala: ' }}{{ u_session.original_filename }}"
-                {% if is_active %}aria-current="page"{% endif %}
-                class="group relative flex items-stretch rounded-2xl border shadow-card transition-all duration-200 overflow-hidden min-h-[104px] lg:min-h-[108px] w-full shrink-0 hover:-translate-y-0.5 hover:shadow-[0_6px_18px_-6px_rgba(0,0,0,0.45)] {% if is_active %}bg-blue-500/[0.10] border-blue-400/60 ring-1 ring-blue-400/40{% else %}bg-white/[0.04] hover:bg-white/[0.07] border-white/[0.08] hover:border-white/[0.16]{% endif %}">
-
-                <!-- Portada de sesión propia: fondo sólido azul-índigo con ondas de audio sutiles -->
-                <div
-                    class="relative w-20 sm:w-24 shrink-0 overflow-hidden bg-blue-600">
-                    <!-- Patrón de ondas decorativo -->
-                    <div class="absolute inset-0 opacity-20">
-                        <svg viewBox="0 0 80 96" class="w-full h-full" preserveAspectRatio="xMidYMid slice">
-                            <path d="M0 48 Q10 32 20 48 Q30 64 40 48 Q50 32 60 48 Q70 64 80 48" fill="none"
-                                stroke="currentColor" stroke-width="1.5" class="text-blue-200" />
-                            <path d="M0 36 Q10 24 20 36 Q30 48 40 36 Q50 24 60 36 Q70 48 80 36" fill="none"
-                                stroke="currentColor" stroke-width="1" class="text-blue-200" />
-                            <path d="M0 60 Q10 48 20 60 Q30 72 40 60 Q50 48 60 60 Q70 72 80 60" fill="none"
-                                stroke="currentColor" stroke-width="1" class="text-blue-200" />
-                        </svg>
-                    </div>
-                    <!-- Icono centrado -->
-                    <div class="relative w-full h-full flex flex-col items-center justify-center gap-1.5">
-                        <div
-                            class="w-12 h-12 rounded-full bg-blue-500/50 border border-white flex items-center justify-center group-hover:scale-105 group-hover:border-blue-300/65 transition-all duration-300">
-                            <svg class="w-8 h-8 text-blue-200" fill="none" stroke="currentColor" stroke-width="1.8"
-                                viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round"
-                                    d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
-                            </svg>
-                        </div>                        
-                    </div>
-                </div>
-
-                <!-- Contenido -->
-                <div class="p-2.5 sm:p-3 pl-3 sm:pl-3.5 flex-1 min-w-0 flex flex-col justify-between">
-                    <div class="min-w-0 pr-8">
-                        <h3
-                            class="text-base lg:text-lg font-bold text-slate-50 group-hover:text-white transition-colors leading-snug truncate">
-                            {{ display_name }}
-                        </h3>
-                        {% if is_active %}
-                        <span class="inline-flex items-center gap-1.5 mt-1 text-[11px] font-semibold uppercase tracking-wide text-blue-300">
-                            <span class="w-1.5 h-1.5 rounded-full bg-blue-400"></span>En la sala
-                        </span>
+            <li class="relative group/row">
+                <a href="/practice?session={{ u_session.session_id }}" title="{{ u_session.original_filename }}"
+                    {% if is_active %}aria-current="page"{% endif %}
+                    class="flex items-center gap-3 h-14 pl-2 pr-11 rounded-xl transition-colors {% if is_active %}bg-ink/10{% else %}hover:bg-ink/5{% endif %}">
+                    <!-- Monograma del proyecto (como el avatar de GNOME); en acento el que está abierto -->
+                    <span aria-hidden="true"
+                        class="w-12 h-12 shrink-0 rounded-full grid place-items-center text-sm font-semibold tracking-tight {% if is_active %}bg-accent text-white{% else %}bg-ink/10 text-ink-2{% endif %}">{{ initials }}</span>
+                    <span class="min-w-0 flex-1">
+                        <span class="block truncate text-[15px] leading-5 text-ink {% if is_active %}font-semibold{% else %}font-medium{% endif %}">{{ display_name }}</span>
+                        {% if u_session.duration_seconds %}
+                        <span class="block text-[13px] leading-5 text-ink-2 tabular-nums">{{ '%d:%02d' | format((u_session.duration_seconds // 60) | int, (u_session.duration_seconds % 60) | int) }}</span>
                         {% endif %}
-                    </div>
-                    <div class="flex items-center justify-between gap-2 mt-1.5">
-                        <!-- Metadatos: pistas disponibles y duración (si se conoce) -->
-                        <p class="text-xs font-medium text-slate-400 truncate">
-                            4 pistas{% if u_session.duration_seconds %}<span class="text-slate-600 px-1">•</span><span class="font-mono tabular-nums">{{ '%d:%02d' | format((u_session.duration_seconds // 60) | int, (u_session.duration_seconds % 60) | int) }}</span>{% endif %}
-                        </p>
-                        <div
-                            class="w-9 h-9 rounded-full bg-blue-600 group-hover:bg-blue-500 text-white flex items-center justify-center shrink-0 shadow-sm group-hover:shadow-md group-hover:shadow-blue-500/25 group-hover:scale-105 transition-all duration-200">
-                            <svg class="w-3 h-3 fill-current ml-0.5" viewBox="0 0 24 24">
-                                <path d="M8 5v14l11-7z" />
-                            </svg>
-                        </div>
-                    </div>
-                </div>
-            </a>
-            <!-- Eliminar proyecto: botón hermano del enlace (no anidado) para no invalidar el <a> -->
-            <button type="button"
-                data-session-id="{{ u_session.session_id }}" data-session-name="{{ display_name }}"
-                data-session-active="{{ 'true' if is_active else 'false' }}"
-                title="Eliminar proyecto" aria-label="Eliminar proyecto {{ display_name }}"
-                @click="
-                    const { sessionId, sessionName, sessionActive } = $el.dataset;
-                    if (!confirm('¿Eliminar «' + sessionName + '»? Se borrarán su audio y sus pistas del disco.')) return;
-                    $el.disabled = true;
-                    fetch('/api/sessions/' + encodeURIComponent(sessionId), { method: 'DELETE' })
-                        .then((res) => {
-                            if (res.ok || res.status === 404) {
-                                // Si se borra la sala abierta, salir de ella; si no, solo refrescar la lista
-                                if (sessionActive === 'true') { window.location.href = '/practice'; } else { window.location.reload(); }
-                                return;
-                            }
-                            $el.disabled = false;
-                            alert('No se pudo eliminar el proyecto. Inténtalo de nuevo.');
-                        })
-                        .catch(() => {
-                            $el.disabled = false;
-                            alert('No se pudo conectar con el servidor.');
-                        });
-                "
-                class="absolute top-2 right-2 z-10 w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:text-white hover:bg-rose-600/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 group-hover/card:opacity-100 disabled:opacity-40 disabled:cursor-wait transition-all cursor-pointer">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round"
-                        d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                </svg>
-            </button>
-            </div>
+                    </span>
+                </a>
+                <hr>
+                <!-- Eliminar: hermano del enlace (no anidado, para no invalidar el <a>). En pantallas con
+                     ratón aparece al pasar por la fila o al llegar con el teclado; en táctiles, siempre. -->
+                <button type="button" @click="askDelete($el)"
+                    data-session-id="{{ u_session.session_id }}" data-session-name="{{ display_name }}"
+                    data-session-active="{{ 'true' if is_active else 'false' }}"
+                    title="Eliminar proyecto" aria-label="Eliminar proyecto {{ display_name }}"
+                    class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg grid place-items-center text-ink-2 hover:text-ink hover:bg-ink/10 [@media(hover:hover)]:opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer">
+                    <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round"
+                            d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                    </svg>
+                </button>
+            </li>
             {% endfor %}
+        </ul>
 
-            {% else %}
-            <!-- Estado vacío: caja abierta vacía, sin tarjeta, separada del título -->
-            <div class="flex flex-col items-center text-center pt-10 lg:pt-16 pb-6">
-                <svg class="w-36 h-28 lg:w-44 lg:h-36" viewBox="0 0 160 128" fill="none" aria-hidden="true"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <!-- Sombra en el suelo -->
-                    <ellipse cx="80" cy="114" rx="50" ry="5" fill="#3b82f6" fill-opacity="0.10" />
-                    <!-- Solapas traseras, abiertas hacia atrás -->
-                    <path d="M40 44 L80 30 L68 12 L26 26 Z" fill="#15213b" stroke="#60a5fa" stroke-opacity="0.6" stroke-width="1.75" />
-                    <path d="M80 30 L120 44 L134 26 L92 12 Z" fill="#15213b" stroke="#60a5fa" stroke-opacity="0.6" stroke-width="1.75" />
-                    <!-- Interior vacío -->
-                    <path d="M40 44 L80 30 L120 44 L80 58 Z" fill="#0b1222" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="1.75" />
-                    <!-- Caras exteriores -->
-                    <path d="M40 44 L80 58 L80 104 L40 90 Z" fill="#192847" stroke="#60a5fa" stroke-width="2" />
-                    <path d="M80 58 L120 44 L120 90 L80 104 Z" fill="#20335A" stroke="#60a5fa" stroke-width="2" />
-                    <!-- Solapas delanteras, abiertas hacia fuera -->
-                    <path d="M40 44 L80 58 L64 70 L22 55 Z" fill="#1e3a6b" stroke="#93c5fd" stroke-width="2" />
-                    <path d="M80 58 L120 44 L138 55 L96 70 Z" fill="#1e3a6b" stroke="#93c5fd" stroke-width="2" />
-                    <!-- Brillo sutil en la arista frontal -->
-                    <path d="M80 74 L80 98" stroke="#93c5fd" stroke-opacity="0.35" stroke-width="1.5" />
-                </svg>
-                <p class="mt-5 text-base font-semibold text-slate-200">No hay proyectos</p>
-                <p class="mt-1 text-sm text-slate-400">Sube una canción para verla aquí</p>
-            </div>
-            {% endif %}
+        {% else %}
+        <!-- Estado vacío (como una "status page" de GNOME): icono tenue, título y qué hacer -->
+        <div class="flex flex-col items-center text-center px-4 pt-8 pb-6 lg:pt-14">
+            <svg class="w-12 h-12 text-ink-2/50" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
+            </svg>
+            <p class="mt-4 text-[15px] font-semibold text-ink">No hay proyectos</p>
+            <p class="mt-1 text-sm text-ink-2">Sube una canción para verla aquí</p>
         </div>
+        {% endif %}
     </div>
-</div>
+
+    <!-- Confirmación de borrado. <dialog> modal: el navegador aporta foco, Esc, fondo inerte y
+         devuelve el foco al botón que lo abrió. Cancelar lleva autofocus: es la acción segura. -->
+    <dialog x-ref="deleteDialog" aria-labelledby="delete-title" aria-describedby="delete-desc" closedby="any"
+        class="project-dialog w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-card text-ink p-0 shadow-[0_0_0_1px_rgb(0_0_6/0.06),0_12px_32px_rgb(0_0_6/0.28)]">
+        <div class="px-6 pt-6 pb-5 text-center">
+            <h1 id="delete-title" class="text-lg font-bold leading-snug break-words">
+                ¿Eliminar «<span x-text="target.name"></span>»?
+            </h1>
+            <p id="delete-desc" class="mt-2 text-sm text-ink-2">Se borrarán su audio original y sus 4 pistas. No se puede deshacer.</p>
+            <p x-show="deleteError" x-text="deleteError" role="alert" class="mt-3 text-sm font-medium text-rose-600 dark:text-rose-400"></p>
+        </div>
+        <form method="dialog" class="grid grid-cols-2 gap-2 px-6 pb-6">
+            <button value="cancel" autofocus :disabled="deleting"
+                class="h-10 rounded-xl bg-ink/10 hover:bg-ink/15 text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+                Cancelar
+            </button>
+            <button type="button" @click="confirmDelete()" :disabled="deleting"
+                class="h-10 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait">
+                <span x-text="deleting ? 'Eliminando…' : 'Eliminar'">Eliminar</span>
+            </button>
+        </form>
+    </dialog>
 </aside>

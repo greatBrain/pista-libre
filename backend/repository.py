@@ -41,6 +41,9 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
     ),
     # v2: duración real de la canción (segundos), calculada al terminar Demucs
     ("ALTER TABLE sessions ADD COLUMN duration_seconds REAL",),
+    # v3: veces que el worker empezó a separar la sesión desde que el usuario lo pidió; permite
+    # no reencolar al arrancar una canción que ya interrumpió el proceso varias veces
+    ("ALTER TABLE sessions ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",),
 )
 
 
@@ -202,18 +205,34 @@ class SessionRepository:
         with self._connect() as conn:
             conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
 
-    def list_by_status(self, status: SessionStatus) -> list[SessionResponse]:
-        """Lista todas las sesiones en un estado dado ordenadas desde la más reciente."""
+    def list_by_status(self, status: SessionStatus, oldest_first: bool = False) -> list[SessionResponse]:
+        """Lista todas las sesiones en un estado dado: desde la más reciente o, con oldest_first,
+        en orden de llegada (FIFO, para reencolar)."""
+        order = "ASC" if oldest_first else "DESC"  # solo estos dos literales: sin riesgo de inyección
         with self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT * FROM sessions
                 WHERE status = ?
-                ORDER BY updated_at DESC
+                ORDER BY updated_at {order}, rowid {order}
                 """,
                 (status.value,),
             ).fetchall()
         return [self._row_to_schema(r) for r in rows]
+
+    def get_attempts(self, session_id: str) -> int:
+        with self._connect() as conn:
+            row = conn.execute("SELECT attempts FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+        return int(row["attempts"]) if row else 0
+
+    def set_attempts(self, session_id: str, attempts: int) -> None:
+        """Fija el contador sin tocar updated_at (el orden de la cola no cambia)."""
+        with self._connect() as conn:
+            conn.execute("UPDATE sessions SET attempts = ? WHERE session_id = ?", (attempts, session_id))
+
+    def increment_attempts(self, session_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE sessions SET attempts = attempts + 1 WHERE session_id = ?", (session_id,))
 
     @staticmethod
     def _row_to_schema(row: sqlite3.Row) -> SessionResponse:

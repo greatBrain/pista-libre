@@ -166,7 +166,7 @@ def test_engine_waits_in_queued_phase_while_another_separation_runs(
 
 
 # ============================================================================
-# 3. GET /api/sessions/{id} expone el progreso mientras POST /separate sigue en curso
+# 3. GET /api/sessions/{id} expone el progreso mientras la separación sigue en la cola
 # ============================================================================
 
 
@@ -201,23 +201,22 @@ def test_get_session_shows_progress_during_simulated_separation(
 
     monkeypatch.setattr(progress_registry, "set", pausing_set)
 
-    result: dict = {}
-    worker = threading.Thread(
-        target=lambda: result.update(client.post(f"/api/sessions/{session_id}/separate").json())
-    )
-    worker.start()
+    sep_res = client.post(f"/api/sessions/{session_id}/separate")
+    assert sep_res.status_code == 202  # responde al instante: la separación sigue en la cola
     try:
         assert halfway.wait(timeout=10)
         during = client.get(f"/api/sessions/{session_id}").json()
     finally:
         release.set()
-        worker.join(timeout=10)
 
     assert during["status"] == "processing"
     assert during["phase"] == "separating"
     assert during["progress"] == pytest.approx(0.45)
 
-    after = client.get(f"/api/sessions/{session_id}").json()
-    assert result["status"] == "ready"
+    for _ in range(500):
+        after = client.get(f"/api/sessions/{session_id}").json()
+        if after["status"] == "ready":
+            break
+        threading.Event().wait(0.01)
     assert after["status"] == "ready"
     assert after["progress"] is None and after["phase"] is None

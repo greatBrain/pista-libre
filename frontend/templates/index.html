@@ -5,8 +5,11 @@
 {% block content %}
 <div x-data="{
         isProcessing: false,
+        // Cancelar (paso 07): solo cuando la separación ya está en el servidor (tras el 202)
+        canCancel: false,
+        isCancelling: false,
         processingProgress: 0,
-        processingStep: 'Inicializando motor...',
+        processingStep: 'Preparando…',
         showDecisionModal: false,
 
         // Estado local de archivo para Dropzone
@@ -14,7 +17,8 @@
         isDragging: false,
         errorMessage: '',
         allowedExtensions: ['.mp3', '.wav', '.flac', '.aac', '.m4a', '.ogg'],
-        maxFileSizeBytes: 10 * 1024 * 1024,
+        // Solo protección: el límite real es la duración, que el servidor comprueba con ffprobe
+        maxFileSizeBytes: {{ upload_limits.max_bytes }},
 
         handleDragOver(e) {
             if (this.isProcessing) return;
@@ -48,9 +52,9 @@
             this.errorMessage = '';
             if (!file) return;
 
-            // 1. Validación de tamaño (10MB máximo)
+            // 1. Validación de tamaño (protección; la duración la valida el servidor)
             if (file.size > this.maxFileSizeBytes) {
-                this.errorMessage = 'El archivo supera el límite de 10MB (' + this.formatBytes(file.size) + '). Elige uno más ligero.';
+                this.errorMessage = 'El archivo supera el límite de {{ upload_limits.max_mb }} MB (' + this.formatBytes(file.size) + '). Elige uno más ligero.';
                 this.clearFileInput();
                 return;
             }
@@ -64,7 +68,7 @@
             }
             const ext = '.' + nameParts.pop().toLowerCase();
             if (!this.allowedExtensions.includes(ext)) {
-                this.errorMessage = 'Formato ' + ext.toUpperCase() + ' no soportado. Usa MP3, WAV, FLAC o AAC.';
+                this.errorMessage = 'Formato ' + ext.toUpperCase() + ' no soportado. Usa MP3, WAV, FLAC, AAC, M4A u OGG.';
                 this.clearFileInput();
                 return;
             }
@@ -103,20 +107,27 @@
             const k = 1024;
             const sizes = ['Bytes', 'KB', 'MB', 'GB'];
             const i = Math.floor(Math.log(bytes) / Math.log(k));
-            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+            // Coma decimal en español: 6,6 MB
+            return (bytes / Math.pow(k, i)).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' ' + sizes[i];
         },
         sessionId: null,
         _progressTimer: null,
-        _pollTimer: null,
-        _pollInFlight: false,
         _baseTitle: document.title,
+        // Separación en curso guardada en el navegador: recargar o cerrar la pestaña no la pierde
+        PENDING_KEY: 'pistaLibre.pendingSeparation',
+
+        // Alpine llama a init() al montar el componente
+        init() {
+            this.resumePendingSeparation();
+        },
 
         // Tramo de la barra que ocupa la separación (la subida usa 5–35 %)
         SEPARATION_START: 35,
         phaseLabels: {
-            queued: 'En cola: esperando a que termine otra separación...',
-            separating: 'Separando voz, batería, bajo y otros instrumentos...',
-            encoding: 'Guardando las pistas en MP3...',
+            // La cola también incluye el instante antes de empezar, aunque no haya otra canción delante
+            queued: 'En cola: empezará en cuanto el motor quede libre…',
+            separating: 'Separando voz, batería, bajo y otros instrumentos…',
+            encoding: 'Guardando las pistas en MP3…',
         },
 
         // Animación de respaldo: avanza suavemente hacia 'ceiling' sin alcanzarlo mientras no haya
@@ -137,79 +148,202 @@
                 this._progressTimer = null;
             }
         },
-        // Progreso real: consulta GET /api/sessions/{id} cada 1 s mientras POST /separate sigue en curso
-        startProgressPolling() {
-            this.stopProgressPolling();
-            this._pollTimer = setInterval(() => this.pollProgressOnce(), 1000);
-        },
-        stopProgressPolling() {
-            if (this._pollTimer) {
-                clearInterval(this._pollTimer);
-                this._pollTimer = null;
+        // Lleva el progreso real del servidor (0–1) al tramo de la barra que ocupa la separación
+        applyServerProgress(session) {
+            if (session.status === 'queued') {
+                this.processingStep = this.phaseLabels.queued;
+                return;
             }
+            if (typeof session.progress !== 'number') return;  // sin dato: sigue la animación de respaldo
+            this.stopProgressTimer();
+            const span = 100 - this.SEPARATION_START;
+            // Nunca hacia atrás: la animación previa pudo dejar la barra algo por delante
+            this.processingProgress = Math.max(this.processingProgress, this.SEPARATION_START + span * session.progress);
+            this.processingStep = this.phaseLabels[session.phase] || this.processingStep;
+            this.syncTabTitle();
         },
-        async pollProgressOnce() {
-            if (this._pollInFlight || !this.sessionId) return;
-            this._pollInFlight = true;
-            try {
-                const res = await fetch(`/api/sessions/${this.sessionId}`);
-                if (!res.ok || !this._pollTimer) return;
-                const data = await res.json();
-                if (typeof data.progress !== 'number') return;  // sin dato: sigue la animación de respaldo
-                this.stopProgressTimer();
-                const span = 100 - this.SEPARATION_START;
-                // Nunca hacia atrás: la animación previa pudo dejar la barra algo por delante
-                this.processingProgress = Math.max(this.processingProgress, this.SEPARATION_START + span * data.progress);
-                this.processingStep = this.phaseLabels[data.phase] || this.processingStep;
-                this.syncTabTitle();
-            } catch (_) {
-                // Un fallo puntual de red no interrumpe la separación; se reintenta en el próximo tick
-            } finally {
-                this._pollInFlight = false;
+        // Consulta GET /api/sessions/{id} cada 1 s hasta 'ready' o 'pending' (cancelada), que retorna,
+        // o 'error', que lanza
+        async waitForSeparation(sessionId) {
+            while (true) {
+                await new Promise(r => setTimeout(r, 1000));
+                let res;
+                try {
+                    res = await fetch(`/api/sessions/${sessionId}`);
+                } catch (_) {
+                    continue;  // fallo puntual de red: se reintenta en el próximo tick
+                }
+                if (res.status === 404) throw new Error('La sesión ya no existe. Vuelve a subir el archivo.');
+                if (!res.ok) continue;
+                const session = await res.json();
+                if (session.status === 'ready' || session.status === 'pending') return session;
+                if (session.status === 'error') throw new Error(session.error_message || 'No se pudieron separar las pistas.');
+                this.applyServerProgress(session);
             }
         },
         // Muestra el porcentaje también en la pestaña del navegador
         syncTabTitle() {
             document.title = this.isProcessing
-                ? Math.round(this.processingProgress) + '% · Separando — ' + this._baseTitle
+                ? 'Separando ' + Math.round(this.processingProgress) + ' % – ' + this._baseTitle
                 : this._baseTitle;
         },
         finishProcessing() {
             this.stopProgressTimer();
-            this.stopProgressPolling();
             this.isProcessing = false;
+            this.canCancel = false;
+            this.isCancelling = false;
             this.syncTabTitle();
+        },
+        // Espera el final de la separación ya encolada y muestra el resultado o vuelve al archivo
+        async followSeparation() {
+            this.canCancel = true;
+            const session = await this.waitForSeparation(this.sessionId);
+            if (session.status === 'pending') this.restoreAfterCancel(session);
+            else await this.completeSeparation(session);
+        },
+        // Pide al servidor detenerla; el seguimiento en curso verá 'pending' y restaurará la vista
+        async cancelSeparation() {
+            if (!this.canCancel || this.isCancelling) return;
+            this.isCancelling = true;
+            try {
+                const res = await fetch(`/api/sessions/${this.sessionId}/cancel`, { method: 'POST' });
+                // 409: ya no había nada que cancelar (acababa de terminar); 404: la sesión ya no
+                // existe. En ambos casos el seguimiento en curso mostrará cómo terminó
+                if (res.status !== 202) this.isCancelling = false;
+            } catch (_) {
+                this.isCancelling = false;  // sin conexión: se puede volver a pulsar
+            }
+        },
+        // Cancelada: vuelve al estado 'archivo seleccionado'. La canción sigue subida en el
+        // servidor, así que 'Separar Pistas' la reintenta sin volver a enviarla
+        restoreAfterCancel(session) {
+            localStorage.removeItem(this.PENDING_KEY);
+            this.finishProcessing();
+            this.processingProgress = 0;
+            this.selectedFile = { ...this.selectedFile, sessionId: session.session_id };
+        },
+        async completeSeparation(session) {
+            localStorage.removeItem(this.PENDING_KEY);
+            // Si el audio ya existía, el servidor devuelve la sesión original (otro session_id)
+            this.sessionId = session.session_id;
+            this.processingProgress = 100;
+            this.processingStep = 'Separación completada';
+            this.stopProgressTimer();
+            this.syncTabTitle();  // la pestaña también muestra el 100 % durante la pausa
+            // Breve pausa para que el usuario vea la barra completa antes del modal
+            await Promise.all([new Promise(r => setTimeout(r, 450)), this.refreshProjects()]);
+            this.finishProcessing();
+            this.showDecisionModal = true;
+        },
+        // «Mis proyectos» se pinta en el servidor: al terminar una separación se pide de nuevo y se
+        // sustituye en su sitio, para que el proyecto nuevo aparezca sin recargar. Alpine inicializa
+        // el panel nuevo al detectarlo en la página. Si falla, se queda el panel anterior.
+        async refreshProjects() {
+            try {
+                const res = await fetch('/partials/projects');
+                if (!res.ok) return;
+                const tpl = document.createElement('template');
+                tpl.innerHTML = await res.text();
+                const fresh = tpl.content.querySelector('#projects-panel');
+                const current = document.getElementById('projects-panel');
+                if (fresh && current) current.replaceWith(fresh);
+            } catch (_) {
+                // sin conexión: el panel se actualizará en la próxima carga
+            }
+        },
+        failSeparation(err) {
+            localStorage.removeItem(this.PENDING_KEY);
+            this.finishProcessing();
+            this.errorMessage = err.message || 'Error al conectar con el servidor.';
+        },
+        // Al cargar la página: si quedó una separación en curso (recarga o pestaña cerrada), se retoma
+        async resumePendingSeparation() {
+            const pendingId = localStorage.getItem(this.PENDING_KEY);
+            if (!pendingId || this.isProcessing) return;
+            let session;
+            try {
+                const res = await fetch(`/api/sessions/${pendingId}`);
+                if (!res.ok) {
+                    localStorage.removeItem(this.PENDING_KEY);  // 404: la sesión ya no existe
+                    return;
+                }
+                session = await res.json();
+            } catch (_) {
+                return;  // sin conexión: se intentará en la próxima carga
+            }
+            if (session.status === 'ready') {
+                // Terminó mientras la página estaba cerrada: se muestra el resultado
+                localStorage.removeItem(this.PENDING_KEY);
+                this.sessionId = session.session_id;
+                await this.refreshProjects();
+                this.showDecisionModal = true;
+                return;
+            }
+            if (session.status === 'error') {
+                localStorage.removeItem(this.PENDING_KEY);
+                this.errorMessage = session.error_message || 'No se pudieron separar las pistas.';
+                return;
+            }
+            if (session.status !== 'queued' && session.status !== 'processing') {
+                localStorage.removeItem(this.PENDING_KEY);
+                return;
+            }
+
+            // El archivo local ya no está (solo su nombre en el servidor): se muestra la tarjeta de proceso
+            const ext = session.original_filename.split('.').pop() || '';
+            this.selectedFile = { name: session.original_filename, sizeFormatted: '', extension: ext.toUpperCase(), raw: null };
+            this.sessionId = session.session_id;
+            this.isProcessing = true;
+            this.errorMessage = '';
+            this.processingProgress = this.SEPARATION_START;
+            this.processingStep = this.phaseLabels.separating;
+            this.applyServerProgress(session);
+            this.syncTabTitle();
+            try {
+                await this.followSeparation();
+            } catch (err) {
+                this.failSeparation(err);
+            }
+            // Si terminó o falló, el selector se vacía: sin el archivo en el navegador no se puede
+            // volver a subir. Si se canceló, se conserva: reintentar usa la copia del servidor
+            if (!this.selectedFile.sessionId) this.selectedFile = null;
         },
 
         async startSeparation() {
             if (!this.selectedFile || this.isProcessing) return;
+            // Tras cancelar, la canción ya está en el servidor: se reintenta sin volver a subirla
+            const uploadedId = this.selectedFile.sessionId;
+            if (!this.selectedFile.raw && !uploadedId) return;
             this.isProcessing = true;
             this.errorMessage = '';
             this.processingProgress = 5;
-            this.processingStep = 'Enviando y validando audio en el servidor...';
+            this.processingStep = 'Subiendo y comprobando el audio…';
             this.syncTabTitle();
             this.creepProgress(30);
 
             try {
-                const formData = new FormData();
-                formData.append('file', this.selectedFile.raw);
+                if (uploadedId) {
+                    this.sessionId = uploadedId;
+                } else {
+                    const formData = new FormData();
+                    formData.append('file', this.selectedFile.raw);
 
-                const response = await fetch('/api/sessions/upload', {
-                    method: 'POST',
-                    body: formData
-                });
+                    const response = await fetch('/api/sessions/upload', {
+                        method: 'POST',
+                        body: formData
+                    });
 
-                if (!response.ok) {
-                    const errData = await response.json().catch(() => ({ detail: 'Error en el servidor' }));
-                    throw new Error(errData.detail || 'Error al validar el archivo');
+                    if (!response.ok) {
+                        const errData = await response.json().catch(() => ({ detail: 'Error en el servidor' }));
+                        throw new Error(errData.detail || 'Error al validar el archivo');
+                    }
+                    const session = await response.json();
+                    this.sessionId = session.session_id;
                 }
-                const session = await response.json();
-                this.sessionId = session.session_id;
 
                 this.processingProgress = Math.max(this.processingProgress, this.SEPARATION_START);
                 this.processingStep = this.phaseLabels.separating;
                 this.creepProgress(95);
-                this.startProgressPolling();
 
                 const sepResponse = await fetch(`/api/sessions/${this.sessionId}/separate`, {
                     method: 'POST'
@@ -219,82 +353,49 @@
                     const errData = await sepResponse.json().catch(() => ({ detail: 'Error en la separación' }));
                     throw new Error(errData.detail || 'No se pudieron separar las pistas');
                 }
-                // Si el audio ya existía, el servidor devuelve la sesión original (otro session_id)
                 const separated = await sepResponse.json();
-                this.sessionId = separated.session_id;
-
-                this.stopProgressPolling();
-                this.processingProgress = 100;
-                this.processingStep = '¡Separación completada con éxito!';
-                this.stopProgressTimer();
-                this.syncTabTitle();  // la pestaña también muestra el 100 % durante la pausa
-                // Breve pausa para que el usuario vea la barra completa antes del modal
-                await new Promise(r => setTimeout(r, 450));
-                this.finishProcessing();
-                this.showDecisionModal = true;
+                if (sepResponse.status === 202) {
+                    // En la cola del servidor: se guarda para retomarla si se recarga la página
+                    localStorage.setItem(this.PENDING_KEY, this.sessionId);
+                    this.applyServerProgress(separated);
+                    await this.followSeparation();
+                } else {
+                    // 200: ya estaba separada, o era un duplicado de otra ya separada
+                    await this.completeSeparation(separated);
+                }
 
             } catch (err) {
-                this.finishProcessing();
-                this.errorMessage = err.message || 'Error al conectar con el servidor.';
+                this.failSeparation(err);
             }
         }
-    }" class="w-full flex flex-col lg:flex-row min-h-[calc(100vh-4rem)] lg:bg-[#111A2B]">
+    }" class="w-full flex flex-col lg:flex-row min-h-[calc(100vh-3.5rem)]">
 
     <!-- 1. PANEL LATERAL IZQUIERDO: Mis proyectos (componente compartido con la sala de ensayo) -->
     {% include "components/demo_sessions.html" %}
 
-    <!-- 2. CONTENEDOR PRINCIPAL: TOTALMENTE CENTRADO (Dropzone, Pistas y Botón de Acción) -->
-    <!-- En escritorio es una "hoja" con la esquina redondeada apoyada sobre el marco oscuro (navbar + panel) -->
-    <div class="flex-1 min-w-0 bg-slate-100 dark:bg-slate-950 lg:rounded-tl-[1.75rem] px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6 xl:px-12 xl:py-8 compact:py-4 flex flex-col items-center justify-center">
-        <div
-            class="w-full max-w-4xl lg:max-w-5xl xl:max-w-6xl mx-auto space-y-4 xl:space-y-6 compact:space-y-3">
+    <!-- 2. CONTENIDO: una sola tarea, centrada (titular, tarjeta de subida y acción principal) -->
+    {# El ancho crece por tramos con la pantalla (768 px en portátil → 1280 px en 1920+): en pantallas grandes la
+       tarea ocupa el espacio en lugar de quedar como una isla. La altura de la zona de soltar crece con la ventana. #}
+    <div class="flex-1 min-w-0 bg-window px-4 py-8 sm:px-6 lg:px-10 lg:py-10 xl:px-14 compact:py-6 flex flex-col items-center justify-center">
+        <div class="w-full max-w-3xl xl:max-w-4xl 2xl:max-w-5xl min-[1920px]:max-w-6xl min-[2400px]:max-w-7xl mx-auto">
 
-            <!-- Encabezado de la Pantalla Principal (Limpio y directo, sin badges de landing page) -->
-            <div class="text-center max-w-4xl mx-auto pt-1 sm:pt-2 compact:pt-0 pb-1 sm:pb-2">
-                <h1
-                    class="text-2xl md:text-3xl lg:text-4xl xl:text-5xl compact:text-3xl compact-xl:text-4xl font-black text-slate-800 dark:text-slate-100 tracking-tight leading-tight">
-                    Divide tus canciones en <span class="text-blue-600">pistas independientes</span>
-                </h1>
+            <h1 class="text-center text-[1.75rem] leading-tight sm:text-4xl sm:leading-tight 2xl:text-5xl 2xl:leading-tight font-bold tracking-[-0.025em] text-ink text-balance">
+                Divide tus canciones en pistas independientes
+            </h1>
+
+            <div class="mt-7 sm:mt-8 2xl:mt-10 compact:mt-5">
+                {% include "components/dropzone.html" %}
             </div>
 
-            <!-- Componente 2: Selector de Instrumentos / Pistas que obtendrás -->
-            {% include "components/instrument_selector.html" %}
-
-            <!-- Componente 1: Zona de Arrastre de Audio Expandida y Centrada -->
-            {% include "components/dropzone.html" %}            
-
-            <!-- Botón de Acción Principal y Barra de Progreso de Separación -->
-            <div class="pt-1 compact:pt-0 flex flex-col items-center justify-center gap-2.5">
+            <!-- Acción principal. Mientras se separa queda desactivada en el mismo sitio (sin saltos de diseño):
+                 el progreso y Cancelar están en la tarjeta. -->
+            <div class="mt-6 2xl:mt-8 compact:mt-4 flex justify-center">
                 <button type="button" @click="startSeparation()" :disabled="!selectedFile || isProcessing"
-                    :class="isProcessing
-                        ? 'cursor-progress bg-blue-600/15 text-blue-700 ring-1 ring-blue-500/30 shadow-none dark:bg-blue-500/15 dark:text-blue-300'
-                        : !selectedFile
-                            ? 'opacity-40 cursor-not-allowed bg-slate-200 hover:bg-slate-200 text-slate-400 shadow-none dark:bg-slate-800 dark:hover:bg-slate-800 dark:text-slate-500'
-                            : 'bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white shadow-md hover:shadow-lg hover:shadow-blue-500/25 cursor-pointer'"
-                    class="w-full sm:w-auto sm:min-w-[280px] px-10 sm:px-14 py-3.5 sm:py-4 compact:py-3 rounded-full font-bold text-sm sm:text-base transition-all duration-200 flex items-center justify-center gap-2.5">
-                    <template x-if="!isProcessing">
-                        <span class="inline-flex items-center gap-2.5">
-                            <span>Separar Pistas</span>
-                            <svg class="w-4 h-4 sm:w-5 sm:h-5 shrink-0" fill="none" stroke="currentColor"
-                                stroke-width="2.2" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
-                            </svg>
-                        </span>
-                    </template>
-                    <template x-if="isProcessing">
-                        <span class="inline-flex items-center gap-2.5">
-                            <svg class="w-4 h-4 sm:w-5 sm:h-5 animate-spin" fill="none" viewBox="0 0 24 24">
-                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor"
-                                    stroke-width="4">
-                                </circle>
-                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
-                            </svg>
-                            <span>Separando pistas…</span>
-                            <span class="tabular-nums" x-text="Math.round(processingProgress) + '%'"></span>
-                        </span>
-                    </template>
+                    class="w-full sm:w-auto sm:min-w-[240px] 2xl:min-w-[280px] h-12 2xl:h-14 px-8 2xl:text-base rounded-full bg-accent text-white text-[15px] font-semibold shadow-card transition-colors enabled:hover:bg-accent-hover enabled:cursor-pointer disabled:opacity-45 disabled:shadow-none"
+                    :class="isProcessing ? 'cursor-progress' : (!selectedFile ? 'cursor-not-allowed' : '')"
+                    x-text="isProcessing ? 'Separando…' : 'Separar pistas'">
+                    Separar pistas
                 </button>
-                <!-- El progreso detallado se muestra dentro de la tarjeta del archivo (dropzone.html) -->
             </div>
 
         </div>

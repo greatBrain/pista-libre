@@ -23,7 +23,14 @@ class Settings(BaseModel):
     
     # Restricciones de archivos de audio
     allowed_audio_extensions: set[str] = {".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac"}
-    max_upload_size_bytes: int = 10 * 1024 * 1024  # 10 MB límite estricto
+    # El coste de Demucs depende de los SEGUNDOS de audio, no de los MB: el límite real es la duración.
+    # El tamaño solo protege al servidor. Ojo: un WAV de 16 bits/44,1 kHz/estéreo ocupa ≈ 10,1 MB por
+    # minuto, así que 150 MB cubren ≈ 14 min 50 s de WAV; MP3 y FLAC de 15 min caben de sobra
+    max_upload_size_bytes: int = 150 * 1024 * 1024
+    max_duration_seconds: int = int(os.getenv("MAX_DURATION_SECONDS", "900"))  # 15 min
+    min_free_disk_bytes: int = 1024 * 1024 * 1024  # por debajo de 1 GB libre no se aceptan subidas
+    ffprobe_timeout_seconds: float = 10.0
+    waveform_timeout_seconds: float = 60.0  # decodificar una pista para dibujar su forma de onda
     chunk_read_size_bytes: int = 64 * 1024  # 64 KB tamaño de bloque para streaming seguro anti-OOM
 
     # Configuración del motor de separación (Real por defecto; configurable vía MOCK_DEMUCS=true)

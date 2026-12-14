@@ -1,3 +1,45 @@
+/* ==========================================================================
+   Tema de Pista Libre
+   Paleta de partida: libadwaita (GNOME), ajustada para contraste AA.
+   Principio: el cromo es neutro y sigue el tema; el color saturado es del audio
+   (las 4 pistas) y de un único acento para la acción principal.
+   Los valores son tripletes RGB para que Tailwind pueda aplicar opacidad (bg-ink/10).
+   ========================================================================== */
+:root {
+    color-scheme: light;
+    --c-window: 250 250 251;      /* #fafafb  fondo del contenido */
+    --c-sidebar: 235 235 237;     /* #ebebed  panel lateral */
+    --c-card: 255 255 255;        /* #ffffff  listas agrupadas y tarjetas */
+    --c-ink: 30 30 36;            /* #1e1e24  texto principal (15,9:1 sobre ventana) */
+    --c-ink-2: 103 103 110;       /* #67676e  texto secundario (≥ 4,7:1 en ventana y panel) */
+    --c-accent: 28 113 216;       /* #1c71d8  acción principal (texto blanco 4,77:1) */
+    --c-accent-hover: 26 95 180;  /* #1a5fb4 */
+    --c-accent-ink: 26 95 180;    /* #1a5fb4  enlaces y texto de acento (6:1) */
+    /* Pistas: el mismo tono en ambos temas para los discos con icono blanco */
+    --c-stem-vocals: 53 132 228;  /* #3584e4 */
+    --c-stem-drums: 33 144 164;   /* #2190a4 */
+    --c-stem-bass: 145 65 172;    /* #9141ac */
+    --c-stem-other: 214 51 90;    /* #d6335a */
+    /* Sombra de tarjeta al estilo libadwaita: contorno de 1px + dos capas difusas. Da profundidad sin bordes duros */
+    --shadow-card: 0 0 0 1px rgb(0 0 6 / 0.05), 0 1px 3px 1px rgb(0 0 6 / 0.07), 0 2px 6px 2px rgb(0 0 6 / 0.03);
+    --shadow-raised: 0 0 0 1px rgb(0 0 6 / 0.06), 0 2px 4px rgb(0 0 6 / 0.08), 0 8px 24px -4px rgb(0 0 6 / 0.12);
+}
+
+.dark {
+    color-scheme: dark;
+    --c-window: 34 34 38;         /* #222226 */
+    --c-sidebar: 46 46 50;        /* #2e2e32 */
+    --c-card: 52 52 56;           /* #343438 */
+    --c-ink: 255 255 255;
+    --c-ink-2: 163 163 169;       /* #a3a3a9  (≥ 4,9:1 en ventana, panel y tarjeta) */
+    --c-accent: 28 113 216;       /* #1c71d8: #3584e4 daría 3,77:1 con texto blanco */
+    --c-accent-hover: 53 132 228; /* #3584e4 */
+    --c-accent-ink: 120 174 237;  /* #78aeed  (6,8:1 sobre ventana) */
+    /* En oscuro la tarjeta ya se separa por luminosidad; la sombra solo la asienta */
+    --shadow-card: 0 0 0 1px rgb(0 0 6 / 0.25), 0 1px 3px 1px rgb(0 0 6 / 0.12), 0 2px 6px 2px rgb(0 0 6 / 0.06);
+    --shadow-raised: 0 0 0 1px rgb(0 0 6 / 0.4), 0 2px 4px rgb(0 0 6 / 0.2), 0 8px 24px -4px rgb(0 0 6 / 0.35);
+}
+
 [x-cloak] {
     display: none !important;
 }
@@ -14,14 +56,14 @@ body {
 /* Foco de teclado al estilo libadwaita: contorno del color de acento, separado del elemento.
    :where() deja la especificidad en 0, así cualquier focus:/focus-visible: de Tailwind manda. */
 :where(a, button, input, select, textarea, summary, label, [tabindex]):focus-visible {
-    outline: 2px solid rgb(59 130 246 / 0.55);
+    outline: 2px solid rgb(var(--c-accent-ink) / 0.6);
     outline-offset: 2px;
 }
 
 /* Barras de desplazamiento finas y redondeadas, como las de GNOME */
 * {
     scrollbar-width: thin;
-    scrollbar-color: rgb(100 116 139 / 0.45) transparent;
+    scrollbar-color: rgb(var(--c-ink) / 0.25) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -34,70 +76,102 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-    background-color: rgb(100 116 139 / 0.45);
+    background-color: rgb(var(--c-ink) / 0.25);
     border: 3px solid transparent;
     border-radius: 9999px;
     background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background-color: rgb(100 116 139 / 0.7);
+    background-color: rgb(var(--c-ink) / 0.45);
 }
 
+/* Deslizadores al estilo libadwaita: pista fina neutra y tirador claro con sombra.
+   El tramo recorrido se pinta con un degradado: cada deslizador fija --range-fill (porcentaje)
+   y, opcionalmente, --range-color (triplete RGB; por defecto el acento). Mismo resultado en
+   Chromium y Firefox, sin depender de pseudoelementos propios de cada motor. */
 input[type="range"] {
     -webkit-appearance: none;
     appearance: none;
-    background: #757575;
+    accent-color: rgb(var(--c-accent));
+    /* Sin --range-fill (0 %) es solo la pista neutra; con él, el tramo recorrido en acento */
+    background: linear-gradient(to right,
+            rgb(var(--range-color, var(--c-accent))) var(--range-fill, 0%),
+            rgb(var(--c-ink) / 0.15) var(--range-fill, 0%));
     border-radius: 9999px;
-    height: 5px;
+    height: 4px;
     outline: none;
-    transition: background 0.15s ease;
+}
+
+input[type="range"]:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 
 input[type="range"]::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    width: 14px;
-    height: 14px;
+    width: 18px;
+    height: 18px;
     border-radius: 50%;
-    background: #0f172a;
+    background: #ffffff;
     cursor: pointer;
-    border: 2px solid #ffffff;
-    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
-    transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
-}
-
-input[type="range"]::-webkit-slider-thumb:hover {
-    transform: scale(1.2);
-    background: #2563eb;
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+    border: 0;
+    box-shadow: 0 0 0 1px rgb(0 0 6 / 0.12), 0 1px 3px rgb(0 0 6 / 0.3);
+    transition: box-shadow 0.15s ease;
 }
 
 input[type="range"]::-moz-range-thumb {
-    width: 14px;
-    height: 14px;
+    width: 18px;
+    height: 18px;
     border-radius: 50%;
-    background: #757575;
+    background: #ffffff;
     cursor: pointer;
-    border: 2px solid #ffffff;
-    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
-    transition: transform 0.15s ease, background 0.15s ease;
+    border: 0;
+    box-shadow: 0 0 0 1px rgb(0 0 6 / 0.12), 0 1px 3px rgb(0 0 6 / 0.3);
+    transition: box-shadow 0.15s ease;
 }
 
-input[type="range"]::-moz-range-thumb:hover {
-    transform: scale(1.2);
-    background: #2563eb;
+input[type="range"]:not(:disabled):hover::-webkit-slider-thumb {
+    box-shadow: 0 0 0 1px rgb(0 0 6 / 0.12), 0 1px 3px rgb(0 0 6 / 0.3), 0 0 0 6px rgb(var(--c-accent) / 0.18);
 }
 
-/* Scrubber principal: thumb azul más grande para mejor usabilidad */
-input[type="range"].accent-blue-600::-webkit-slider-thumb {
-    background: #2563eb;
-    width: 16px;
-    height: 16px;
-    box-shadow: 0 1px 6px rgba(37, 99, 235, 0.35);
+input[type="range"]:not(:disabled):hover::-moz-range-thumb {
+    box-shadow: 0 0 0 1px rgb(0 0 6 / 0.12), 0 1px 3px rgb(0 0 6 / 0.3), 0 0 0 6px rgb(var(--c-accent) / 0.18);
 }
 
-input[type="range"].accent-blue-600::-webkit-slider-thumb:hover {
-    background: #1d4ed8;
-    box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.18);
+/* Foco con teclado: el contorno del input no se ve bien en una pista de 4 px, así que el anillo va en el
+   tirador (mismo color que el foco global). Sin esto, el deslizador activo no se distingue (WCAG 2.4.7). */
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 1px rgb(0 0 6 / 0.12), 0 1px 3px rgb(0 0 6 / 0.3), 0 0 0 4px rgb(var(--c-accent-ink) / 0.6);
+}
+
+input[type="range"]:focus-visible::-moz-range-thumb {
+    box-shadow: 0 0 0 1px rgb(0 0 6 / 0.12), 0 1px 3px rgb(0 0 6 / 0.3), 0 0 0 4px rgb(var(--c-accent-ink) / 0.6);
+}
+
+/* Diálogos modales nativos: el scroll dentro del diálogo o sobre el fondo no se encadena a la página
+   (sin bloquear el scroll con overflow en html/body, que movería el diseño al quitar la barra). */
+dialog:modal {
+    overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: rgb(0 0 6 / 0.32);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+    }
 }

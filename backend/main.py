@@ -6,7 +6,8 @@ Responsabilidad:
 - Servir las vistas modulares del frontend como plantillas Jinja2.
 - Servir recursos estáticos (CSS, JS) y almacenamiento local de audio.
 - Exponer el endpoint de salud del sistema (/health).
-- Al arrancar (lifespan): recuperar las sesiones interrumpidas y precargar el modelo de Demucs.
+- Al arrancar (lifespan): precargar el modelo de Demucs y reencolar las separaciones interrumpidas;
+  al apagar, detener la cola de separación.
 """
 import io
 import logging
@@ -20,12 +21,15 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from backend.asset_urls import make_asset_url
 from backend.config import settings
 from backend.schemas import HealthResponse
 from backend.api.routes.sessions import router as sessions_router
 from backend.api.deps import get_storage_manager
+from backend.api.upload_limit import UploadSizeLimitMiddleware
 from backend.audio_service import AudioService
-from backend.storage_manager import StorageManager, SessionNotFoundError
+from backend.jobs import separation_queue
+from backend.storage_manager import StorageManager, SessionNotFoundError, ffprobe_available
 
 logger = logging.getLogger(__name__)
 
@@ -35,15 +39,24 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     # Se respeta el override de dependencias: los tests arrancan la app con un almacenamiento aislado
     storage_factory = app.dependency_overrides.get(get_storage_manager, get_storage_manager)
-    try:
-        storage_factory().recover_interrupted_sessions()
-    except Exception:
-        logger.exception("No se pudieron recuperar las sesiones interrumpidas al arrancar.")
 
     if not settings.mock_demucs:
         # Hilo daemon: el servidor responde ya y el apagado no espera a una descarga de pesos en curso
         threading.Thread(target=AudioService.preload_model, name="demucs-preload", daemon=True).start()
+
+    # Las separaciones que un reinicio dejó a medias vuelven a la cola, en su orden de llegada
+    try:
+        storage = storage_factory()
+        audio_service = AudioService(storage_manager=storage)
+        for session_id in storage.recover_interrupted_sessions():
+            separation_queue.submit(session_id, audio_service.run_queued_separation)
+    except Exception:
+        logger.exception("No se pudieron recuperar las sesiones interrumpidas al arrancar.")
+
     yield
+
+    # Lo que espera en la cola sigue como "queued" en la base y se retoma en el siguiente arranque
+    separation_queue.shutdown()
 
 
 # 1. Instancia base de la aplicación
@@ -68,8 +81,27 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# 2b. Límite de tamaño de la subida aplicado mientras llega el cuerpo, no después (ver upload_limit.py)
+app.add_middleware(
+    UploadSizeLimitMiddleware,
+    path="/api/sessions/upload",
+    max_file_bytes=lambda: settings.max_upload_size_bytes,
+)
+
 # 3. Motor de plantillas Jinja2
 templates = Jinja2Templates(directory=str(settings.templates_dir))
+# Límites de subida para la interfaz: salen de la configuración (MAX_DURATION_SECONDS) y no se duplican
+templates.env.globals["upload_limits"] = {
+    "max_minutes": settings.max_duration_seconds // 60,
+    "max_bytes": settings.max_upload_size_bytes,
+    "max_mb": settings.max_upload_size_bytes // (1024 * 1024),
+}
+# URLs de estáticos con la huella de su contenido: un CSS/JS editado no se queda en la caché del navegador
+templates.env.globals["asset_url"] = make_asset_url({
+    "/static/css/": settings.frontend_dir / "css",
+    "/static/js/": settings.frontend_dir / "js",
+    "/assets/": settings.frontend_dir / "assets",
+})
 
 # 4. Montaje de archivos estáticos y almacenamiento de audio
 app.mount(
@@ -106,6 +138,7 @@ async def health_check() -> HealthResponse:
         app_name=settings.app_name,
         version=settings.app_version,
         model_ready=settings.mock_demucs or AudioService.is_model_loaded(),
+        ffmpeg_available=ffprobe_available(),
     )
 
 # 6. Vistas del Frontend servidas por plantillas Jinja2
@@ -149,6 +182,20 @@ async def serve_home(
     )
 
 
+@app.get("/partials/projects", response_class=HTMLResponse, include_in_schema=False)
+async def serve_projects_panel(
+    request: Request,
+    storage: StorageManager = Depends(get_storage_manager),
+) -> HTMLResponse:
+    """Solo el panel "Mis proyectos" del Inicio: la página lo pide al terminar una separación para mostrar
+    el proyecto nuevo sin recargar (el panel se pinta en el servidor, con la misma plantilla)."""
+    return templates.TemplateResponse(
+        request=request,
+        name="components/demo_sessions.html",
+        context={"active_tab": "home", "user_sessions": storage.list_ready_sessions()},
+    )
+
+
 @app.get("/practice", response_class=HTMLResponse, tags=["Frontend"])
 async def serve_practice(
     request: Request,
@@ -177,10 +224,10 @@ async def serve_practice(
                 "real_stems": real_stems,
             }
         except (SessionNotFoundError, OSError):
-            song_info = _empty_song_info(title="Sesión no encontrada", duration="0:00")
+            song_info = _empty_song_info(title="Proyecto no encontrado", duration="0:00")
     else:
-        # Sin sesión seleccionada: sin título (la plantilla omite el encabezado)
-        song_info = _empty_song_info(title="", duration="3:45")
+        # Sin sesión seleccionada: sin título; la plantilla muestra "Elige un proyecto" (sin audio ni duración)
+        song_info = _empty_song_info(title="", duration="0:00")
 
     return templates.TemplateResponse(
         request=request,

@@ -7,6 +7,7 @@
  * - Aplicar en tiempo real los estados de mezcla (Mute, Solo, Ganancia por canal y Volumen Máster).
  * - Exponer un estado reactivo limpio para Alpine.js y degradar con elegancia a modo visual
  *   cuando una sala de ensayo no tenga archivos físicos en disco.
+ * - Dibujar la forma de onda real de cada pista (picos calculados en el servidor) en <canvas>.
  */
 
 const STEM_KEYS = ["vocals", "drums", "bass", "other"];
@@ -25,12 +26,56 @@ function parseDurationToSeconds(durationStr) {
     return (mins * 60) + secs;
 }
 
+// Barras de la forma de onda, en px CSS: ancho de cada barra y hueco entre barras
+const WAVE_BAR_GAP = 1;
+const WAVE_SLOT = 3;
+
+/**
+ * Dibuja los picos (0..1) como barras simétricas respecto al centro, en el color de texto del lienzo.
+ * Escala con maxPeak (el mayor de las 4 pistas): una pista que suena poco se ve pequeña frente a las demás.
+ * Agrupa los picos según el ancho disponible, así que sirve igual para un móvil que para un monitor ancho.
+ */
+function drawWaveform(canvas, peaks, maxPeak) {
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!width || !height || !peaks.length) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = getComputedStyle(canvas).color;
+
+    const bars = Math.max(1, Math.floor(width / WAVE_SLOT));
+    const slot = width / bars; // reparte el sobrante: la última barra acaba en el borde, como el tiempo
+    const mid = height / 2;
+    for (let i = 0; i < bars; i++) {
+        const from = Math.floor((i * peaks.length) / bars);
+        const to = Math.max(from + 1, Math.floor(((i + 1) * peaks.length) / bars));
+        let peak = 0;
+        for (let j = from; j < to && j < peaks.length; j++) {
+            if (peaks[j] > peak) peak = peaks[j];
+        }
+        const half = Math.max(0.5, (peak / maxPeak) * (mid - 1)); // el silencio se ve como una línea
+        ctx.fillRect(i * slot, mid - half, slot - WAVE_BAR_GAP, half * 2);
+    }
+}
+
+// m:ss, como la duración del panel "Mis proyectos" y las marcas de la regla (4:26, no 04:26)
 function formatSecondsToMMSS(totalSeconds) {
     const safeSecs = Math.max(0, Math.floor(totalSeconds || 0));
     const mins = Math.floor(safeSecs / 60);
     const secs = safeSecs % 60;
-    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
 }
+
+// Intervalos posibles entre marcas de la regla (s): se usa el menor que deje al menos RULER_MIN_GAP px
+const RULER_STEPS = [5, 10, 15, 30, 60, 120, 300, 600];
+const RULER_MIN_GAP = 72;
+// Teclas de la regla de tiempo: segundos que avanza (o retrocede) cada una
+const RULER_KEY_SECONDS = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5, PageUp: 30, PageDown: -30 };
 
 window.practiceRoom = function () {
     let songConfig = {};
@@ -47,6 +92,9 @@ window.practiceRoom = function () {
     const realStemsMap = songConfig.real_stems || {};
     const stemsUrls = songConfig.stems || {};
     const hasAnyRealFile = STEM_KEYS.some((key) => Boolean(realStemsMap[key] && stemsUrls[key]));
+    // Fuera del estado de Alpine a propósito: son miles de números que no necesitan reactividad
+    let wavePeaks = null;
+    let wavePeakMax = 1;
 
     return {
         isPlaying: false,
@@ -61,6 +109,7 @@ window.practiceRoom = function () {
         totalDurationSeconds: initialDuration,
         playbackProgress: 0,
         masterVolume: 85,
+        wavesReady: false,
         waveformBox: null, // { left, width } del waveform en px, relativo a x-ref="tracksArea"
         tracks: {
             vocals: { muted: false, solo: false, volume: 80 },
@@ -91,11 +140,16 @@ window.practiceRoom = function () {
             this._unloadHandler = () => this.cleanupAudio();
             window.addEventListener("pagehide", this._unloadHandler);
 
+            this.loadWaveforms();
+
             // El cabezal sigue al waveform real aunque cambie el ancho disponible
             // (panel lateral, ventana redimensionada o cambio de breakpoint)
             this.$nextTick(() => this.measureWaveform());
             if (typeof ResizeObserver !== "undefined" && this.$refs.tracksArea) {
-                this._resizeObserver = new ResizeObserver(() => this.measureWaveform());
+                this._resizeObserver = new ResizeObserver(() => {
+                    this.measureWaveform();
+                    this.drawWaveforms();
+                });
                 this._resizeObserver.observe(this.$refs.tracksArea);
             }
         },
@@ -112,6 +166,91 @@ window.practiceRoom = function () {
             this.waveformBox = waveRect.width > 0
                 ? { left: waveRect.left - areaRect.left, width: waveRect.width }
                 : null;
+        },
+
+        async loadWaveforms() {
+            // Solo con las 4 pistas reales; si no, el carril se queda con su línea central
+            if (!songConfig.id || !songConfig.stems_ready) return;
+            try {
+                const res = await fetch(`/api/sessions/${encodeURIComponent(songConfig.id)}/waveform`);
+                if (!res.ok) return;
+                const data = await res.json();
+                if (!data || !data.peaks) return;
+                wavePeaks = data.peaks;
+                const all = Object.values(wavePeaks).flat();
+                wavePeakMax = Math.max(0.001, ...all);
+            } catch (e) {
+                return; // sin red o respuesta inválida: la sala funciona igual, sin dibujo
+            }
+            this.wavesReady = true;
+            this.$nextTick(() => this.drawWaveforms());
+        },
+
+        drawWaveforms() {
+            const area = this.$refs.tracksArea;
+            if (!wavePeaks || !area) return;
+            area.querySelectorAll("[data-waveform]").forEach((lane) => {
+                const peaks = wavePeaks[lane.dataset.stem];
+                if (!peaks) return;
+                lane.querySelectorAll("canvas").forEach((canvas) => drawWaveform(canvas, peaks, wavePeakMax));
+            });
+        },
+
+        /**
+         * Marcas de la regla: principales con etiqueta (m:ss) y una intermedia sin etiqueta entre cada par.
+         * La etiqueta se omite cerca del final para que no se salga por la derecha.
+         */
+        get rulerTicks() {
+            const duration = this.totalDurationSeconds;
+            const width = this.waveformBox ? this.waveformBox.width : 0;
+            if (!duration || !width) return [];
+            const major = RULER_STEPS.find((s) => (s / duration) * width >= RULER_MIN_GAP) || RULER_STEPS[RULER_STEPS.length - 1];
+            const ticks = [];
+            for (let i = 0; (i * major) / 2 <= duration; i++) {
+                const t = (i * major) / 2;
+                const pct = (t / duration) * 100;
+                const isMajor = i % 2 === 0;
+                ticks.push({ t, pct, label: isMajor ? (pct < 96 ? formatSecondsToMMSS(t) : "") : null });
+            }
+            return ticks;
+        },
+
+        // Pulsar o arrastrar sobre la regla; un fotograma por movimiento como mucho (cada salto mueve 4 pistas)
+        startRulerSeek(event) {
+            if (event.button !== undefined && event.button !== 0) return;
+            const ruler = event.currentTarget;
+            let pendingX = null;
+            const seekAt = (clientX) => {
+                const rect = ruler.getBoundingClientRect();
+                if (!rect.width) return;
+                this.seekTo((Math.max(0, Math.min(rect.width, clientX - rect.left)) / rect.width) * 100);
+            };
+            const onMove = (e) => {
+                if (pendingX === null) requestAnimationFrame(() => { seekAt(pendingX); pendingX = null; });
+                pendingX = e.clientX;
+            };
+            const onEnd = () => {
+                ruler.removeEventListener("pointermove", onMove);
+                ruler.removeEventListener("pointerup", onEnd);
+                ruler.removeEventListener("pointercancel", onEnd);
+            };
+            ruler.setPointerCapture(event.pointerId);
+            ruler.addEventListener("pointermove", onMove);
+            ruler.addEventListener("pointerup", onEnd);
+            ruler.addEventListener("pointercancel", onEnd);
+            seekAt(event.clientX);
+        },
+
+        onRulerKey(event) {
+            const duration = this.totalDurationSeconds;
+            if (!duration) return;
+            let target;
+            if (event.key in RULER_KEY_SECONDS) target = this.currentTimeSeconds + RULER_KEY_SECONDS[event.key];
+            else if (event.key === "Home") target = 0;
+            else if (event.key === "End") target = duration;
+            else return;
+            event.preventDefault();
+            this.seekTo((Math.max(0, Math.min(duration, target)) / duration) * 100);
         },
 
         get playheadStyle() {

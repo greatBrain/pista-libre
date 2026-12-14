@@ -1,274 +1,150 @@
-<!-- Zona de Carga de Archivo (Dropzone de Estudio a Ancho Completo con Alpine.js) -->
-<!-- Dos orígenes de audio en pestañas: archivo local o descarga desde un enlace.
-     'sourceTab' es solo estado visual; la descarga por enlace aún no tiene lógica (se hará con ffmpeg). -->
-<div class="w-full space-y-2.5 pt-2 sm:pt-3 lg:pt-4 xl:pt-6 compact:pt-1 compact-xl:pt-2" x-data="{ sourceTab: 'file' }">
-  <!-- Tarjeta contenedora estilo libadwaita: superficie limpia, borde casi invisible y sombra suave -->
-  <div class="w-full rounded-[1.25rem] bg-white dark:bg-slate-900 ring-1 ring-slate-900/[0.06] dark:ring-white/[0.06] shadow-card p-1.5 sm:p-2 space-y-1.5 sm:space-y-2">
+{# Tarjeta de subida de la página de inicio. Usa el estado de Alpine definido en index.html
+   (selectedFile, isDragging, isProcessing, processingProgress, processingStep, canCancel...).
+   Estructura: origen del audio (pestañas) | zona de archivo con 3 estados | las 4 pistas que se obtienen. #}
+<div class="w-full space-y-3">
+  <section aria-label="Canción a separar" class="w-full rounded-2xl bg-card shadow-card overflow-hidden">
 
-    <!-- Selector de origen: control segmentado (view switcher de GNOME) -->
-    <div role="tablist" aria-label="Origen del audio"
-        class="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/70">
-        <button type="button" role="tab" id="source-tab-file" aria-controls="source-panel-file"
-            :aria-selected="sourceTab === 'file'" :disabled="isProcessing" @click="sourceTab = 'file'"
-            :class="sourceTab === 'file'
-                ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-900/[0.04] dark:bg-slate-700 dark:text-white dark:ring-white/[0.06]'
-                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-white/[0.05]'"
-            class="flex items-center justify-center gap-2 px-3 py-2 sm:py-2.5 rounded-lg text-sm font-semibold transition-all duration-150 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60">
+    <!-- Origen del audio. "Desde enlace" se conecta en el paso 12 del plan general (yt-dlp + ffmpeg):
+         hasta entonces se muestra desactivada, sin panel, para no prometer algo que no funciona. -->
+    <div role="tablist" aria-label="Origen del audio" class="m-3 mb-0 grid grid-cols-2 gap-1 p-1 rounded-xl bg-ink/[0.06]">
+        <button type="button" role="tab" id="source-tab-file" aria-controls="source-panel-file" aria-selected="true"
+            class="h-9 flex items-center justify-center gap-2 rounded-lg bg-card dark:bg-white/[0.12] shadow-card text-sm font-semibold text-ink">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round"
-                    d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
             </svg>
             <span>Subir archivo</span>
         </button>
-        <button type="button" role="tab" id="source-tab-url" aria-controls="source-panel-url"
-            :aria-selected="sourceTab === 'url'" :disabled="isProcessing" @click="sourceTab = 'url'"
-            :class="sourceTab === 'url'
-                ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-900/[0.04] dark:bg-slate-700 dark:text-white dark:ring-white/[0.06]'
-                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-white/[0.05]'"
-            class="flex items-center justify-center gap-2 px-3 py-2 sm:py-2.5 rounded-lg text-sm font-semibold transition-all duration-150 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60">
-            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round"
-                    d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+        <button type="button" role="tab" id="source-tab-url" aria-selected="false" aria-disabled="true" disabled
+            title="Disponible próximamente"
+            class="h-9 flex items-center justify-center gap-2 rounded-lg text-sm font-medium text-ink-2 cursor-not-allowed">
+            <svg class="w-4 h-4 shrink-0 opacity-70" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
             </svg>
-            <span>Desde enlace</span>
+            <span class="opacity-70">Desde enlace</span>
+            <span class="hidden sm:inline px-1.5 py-px rounded-md bg-ink/10 text-[11px] font-semibold text-ink-2">Próximamente</span>
         </button>
     </div>
 
-    <!-- ======================================================== -->
-    <!-- PESTAÑA 1: SUBIR ARCHIVO (dropzone original)             -->
-    <!-- ======================================================== -->
-    <div id="source-panel-file" role="tabpanel" aria-labelledby="source-tab-file"
-        x-show="sourceTab === 'file' || isProcessing">
-    <!-- Contenedor Principal Dropzone / Tarjeta de Archivo Activo con Fondo Tonal y Borde Calibrado -->
-    <div @dragover.prevent="handleDragOver($event)" @dragenter.prevent="handleDragOver($event)"
-        @dragleave.prevent="handleDragLeave($event)" @drop.prevent="handleDrop($event)"
-        @click="if (!selectedFile) triggerBrowse()" :class="{
-            'border-blue-500 bg-blue-100/75 ring-4 ring-blue-200/60 scale-[1.004] dark:bg-blue-500/15 dark:ring-blue-500/30': isDragging,
-            'border-blue-300/90 bg-blue-50/70 shadow-xs dark:border-blue-500/50 dark:bg-blue-500/10': selectedFile && !isDragging && !isProcessing,
-            'border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900': isProcessing,
-            'border-slate-300 hover:border-blue-500 bg-[#E6ECF5] hover:bg-blue-50/75 cursor-pointer shadow-2xs hover:shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800/80': !selectedFile && !isDragging
-        }"
-        class="w-full border-2 border-dashed rounded-xl py-7 sm:py-8 lg:py-9 compact:py-4 px-6 sm:px-8 text-center transition-all duration-200 group flex flex-col items-center justify-center gap-4 min-h-[250px] sm:min-h-[275px] lg:min-h-[300px] xl:min-h-[330px] compact:min-h-[210px] compact-xl:min-h-[245px]">
+    <!-- Zona de archivo -->
+    <div id="source-panel-file" role="tabpanel" aria-labelledby="source-tab-file" class="p-3">
+        <div @dragover.prevent="handleDragOver($event)" @dragenter.prevent="handleDragOver($event)"
+            @dragleave.prevent="handleDragLeave($event)" @drop.prevent="handleDrop($event)"
+            @click="if (!selectedFile) triggerBrowse()"
+            :class="isDragging
+                ? 'min-h-[232px] py-8 border-accent bg-accent/10'
+                : (selectedFile
+                    ? 'py-5 border-transparent bg-ink/[0.03]'
+                    : 'min-h-[232px] py-8 border-ink/15 bg-ink/[0.025] hover:border-accent/50 hover:bg-accent/[0.04] cursor-pointer')"
+            {# Desde lg, misma altura en los 3 estados (sin saltos) y proporcional a la ventana, con tope #}
+            class="w-full px-5 sm:px-8 lg:min-h-[clamp(260px,40vh,520px)] lg:py-8 rounded-xl border-2 border-dashed transition-colors flex flex-col items-center justify-center">
 
-        <!-- Input Nativo Oculto (Disparado programáticamente vía $refs.fileInput) -->
-        <input type="file" x-ref="fileInput" @change="handleFileSelect($event)" accept=".mp3,.wav,.flac,.aac,.m4a,.ogg"
-            class="hidden" id="audio-file-input">
+            <input type="file" x-ref="fileInput" @change="handleFileSelect($event)" accept=".mp3,.wav,.flac,.aac,.m4a,.ogg"
+                class="hidden" id="audio-file-input">
 
-        <!-- ======================================================== -->
-        <!-- ESTADO A: ZONA VACÍA (Sin archivo seleccionado)          -->
-        <!-- ======================================================== -->
-        <template x-if="!selectedFile">
-            <div class="flex flex-col items-center justify-center gap-3.5 sm:gap-4 compact:gap-3 w-full max-w-2xl">
-                <!-- Icono de Archivo de Música con contenedor moderno -->
-                <div
-                    class="w-[4.5rem] h-[4.5rem] sm:w-20 sm:h-20 compact:w-16 compact:h-16 rounded-full bg-white dark:bg-slate-800 group-hover:border-blue-400/70 flex items-center justify-center p-3.5 sm:p-4 transition-transform duration-200 group-hover:scale-105 shadow-2xs">
-                    <img src="/assets/img/icons/music-file.svg" alt="Archivo de música"
-                        class="w-full h-full object-contain dark:invert">
-                </div>
-
-                <!-- Textos de Acción -->
-                <div class="space-y-1.5">
-                    <p class="text-2xl sm:text-3xl compact:text-2xl font-bold text-slate-900 dark:text-slate-100 leading-tight">
-                        <span x-show="!isDragging">Arrastra aquí tu archivo</span>
-                        <span x-show="isDragging" class="text-blue-600 font-extrabold">¡Suéltalo!</span>
+            <!-- A. Sin archivo -->
+            <template x-if="!selectedFile">
+                <div class="flex flex-col items-center text-center">
+                    <span class="w-14 h-14 2xl:w-16 2xl:h-16 rounded-full bg-card shadow-card grid place-items-center transition-transform duration-200"
+                        :class="isDragging ? 'scale-110' : ''">
+                        <img src="/assets/img/icons/music-file.svg" alt="" class="w-7 h-7 2xl:w-8 2xl:h-8 dark:invert opacity-80">
+                    </span>
+                    <p class="mt-4 text-xl 2xl:text-2xl font-semibold text-ink">
+                        <span x-show="isDragging">Suéltala para cargarla</span>
+                        <!-- En pantallas táctiles no se puede arrastrar un archivo: se invita a elegirlo -->
+                        <span x-show="!isDragging" class="[@media(hover:none)]:hidden">Arrastra aquí tu canción</span>
+                        <span x-show="!isDragging" class="hidden [@media(hover:none)]:inline">Elige tu canción</span>
                     </p>
-                    <p class="text-sm sm:text-base text-slate-600 dark:text-slate-400" x-show="!isDragging">
-                        o <button type="button" @click.stop="triggerBrowse()"
-                            class="text-blue-600 underline font-bold hover:text-blue-700 cursor-pointer inline focus:outline-none underline-offset-4">Explora
-                            en tu equipo</button>
-                    </p>
-                    <p class="text-sm sm:text-base text-blue-600 font-medium" x-show="isDragging">
-                        Detectamos tu archivo, suéltalo para cargarlo
-                    </p>
-                </div>
-
-                <!-- Formatos Permitidos y Límite de Peso -->
-                <div class="flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm pt-1">
-                    <span
-                        class="px-2.5 py-1 rounded-md bg-white font-mono font-bold text-slate-700 border border-slate-300/80 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600 shadow-2xs">MP3</span>
-                    <span
-                        class="px-2.5 py-1 rounded-md bg-white font-mono font-bold text-slate-700 border border-slate-300/80 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600 shadow-2xs">WAV</span>
-                    <span
-                        class="px-2.5 py-1 rounded-md bg-white font-mono font-bold text-slate-700 border border-slate-300/80 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600 shadow-2xs">FLAC</span>
-                    <span
-                        class="px-2.5 py-1 rounded-md bg-white font-mono font-bold text-slate-700 border border-slate-300/80 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600 shadow-2xs">AAC</span>
-                    <span class="text-slate-600 dark:text-slate-400 text-xs sm:text-sm pl-1 font-medium">• Máximo 10MB</span>
-                </div>
-            </div>
-        </template>
-
-        <!-- ======================================================== -->
-        <!-- ESTADO B: ARCHIVO SELECCIONADO (Staging / Listo)         -->
-        <!-- ======================================================== -->
-        <template x-if="selectedFile && !isProcessing">
-            <div class="flex flex-col items-center justify-center gap-4 sm:gap-5 compact:gap-3 w-full max-w-2xl">
-                <!-- Icono de Música con Check Verde Superior de Validación -->
-                <div
-                    class="relative w-[4.5rem] h-[4.5rem] sm:w-20 sm:h-20 compact:w-16 compact:h-16 rounded-xl bg-white dark:bg-slate-800 border border-blue-300 dark:border-blue-500/60 flex items-center justify-center p-3.5 sm:p-4 shadow-2xs">
-                    <img src="/assets/img/icons/music-file.svg" alt="Archivo seleccionado"
-                        class="w-full h-full object-contain dark:invert">
-
-                    <!-- Check discreto en el top del icono (archivo cargado y validado) -->
-                    <div class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center ring-2 ring-white dark:ring-slate-900 shadow-2xs"
-                        title="Canción cargada y validada">
-                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                        </svg>
+                    <div class="mt-3 flex items-center gap-2.5 text-sm text-ink-2" x-show="!isDragging">
+                        <span>o</span>
+                        <button type="button" @click.stop="triggerBrowse()"
+                            class="h-9 px-4 rounded-lg bg-ink/10 hover:bg-ink/15 text-sm font-semibold text-ink transition-colors cursor-pointer">
+                            Elegir archivo
+                        </button>
                     </div>
+                    <p class="mt-4 text-[13px] 2xl:text-sm text-ink-2">MP3, WAV, FLAC, AAC, M4A u OGG, de hasta {{ upload_limits.max_minutes }} minutos</p>
                 </div>
+            </template>
 
-                <!-- Título del Archivo y Metadatos Homogéneos -->
-                <div class="space-y-1.5 max-w-full px-2 text-center">
-                    <p class="text-xl sm:text-2xl lg:text-3xl compact:text-2xl font-bold text-slate-900 dark:text-slate-100 leading-tight tracking-tight truncate max-w-xs sm:max-w-md md:max-w-lg lg:max-w-xl mx-auto"
-                        x-text="selectedFile ? selectedFile.name : ''"></p>
-
-                    <!-- Formato y Tamaño en badges nítidos -->
-                    <div class="flex items-center justify-center gap-2 text-xs sm:text-sm pt-0.5">
-                        <span
-                            class="px-2.5 py-0.5 rounded-md bg-white font-mono font-bold text-slate-700 border border-slate-300/80 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600 shadow-2xs"
-                            x-text="selectedFile ? selectedFile.extension : ''"></span>
-                        <span class="text-slate-400 text-xs sm:text-sm pl-0.5">•</span>
-                        <span class="font-mono text-slate-600 dark:text-slate-400 font-semibold text-xs sm:text-sm"
-                            x-text="selectedFile ? selectedFile.sizeFormatted : ''"></span>
-                    </div>
-                </div>
-
-                <!-- Botones de Acción Secundarios y Sobrios -->
-                <div class="flex items-center justify-center gap-2.5 pt-1">
-                    <!-- Cambiar Canción -->
-                    <button type="button" @click.stop="triggerBrowse()"
-                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-50 text-slate-700 font-bold dark:border-slate-600 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 text-xs sm:text-sm transition cursor-pointer shadow-2xs"
-                        title="Seleccionar otra canción">
-                        <svg class="w-4 h-4 text-slate-500 shrink-0" fill="none" stroke="currentColor"
-                            stroke-width="2" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round"
-                                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            <!-- B. Archivo elegido, listo para separar -->
+            <template x-if="selectedFile && !isProcessing">
+                <div class="w-full max-w-xl 2xl:max-w-2xl flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-3">
+                    <span class="w-12 h-12 2xl:w-14 2xl:h-14 shrink-0 rounded-xl bg-accent/10 text-accent-ink grid place-items-center" aria-hidden="true">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
                         </svg>
-                        <span>Cambiar canción</span>
-                    </button>
-
-                    <!-- Quitar Archivo -->
-                    <button type="button" @click.stop="removeFile()"
-                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-slate-600 dark:text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 font-semibold text-xs sm:text-sm transition cursor-pointer"
-                        title="Quitar este archivo">
-                        <svg class="w-4 h-4 text-slate-500 shrink-0" fill="none" stroke="currentColor"
-                            stroke-width="2" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round"
-                                d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                        </svg>
-                        <span>Quitar</span>
-                    </button>
-                </div>
-            </div>
-        </template>
-
-        <!-- ======================================================== -->
-        <!-- ESTADO C: PROCESANDO (Progreso protagonista en la tarjeta) -->
-        <!-- ======================================================== -->
-        <template x-if="isProcessing">
-            <div class="w-full max-w-2xl flex flex-col gap-5 compact:gap-4 text-left" role="status" aria-live="polite">
-
-                <!-- Archivo + porcentaje grande -->
-                <div class="flex items-center gap-4">
-                    <!-- <div
-                        class="w-14 h-14 shrink-0 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 flex items-center justify-center p-3">
-                        <img src="/assets/img/icons/music-file.svg" alt="" class="w-full h-full object-contain dark:invert">
-                    </div> -->
+                    </span>
                     <div class="flex-1 min-w-0">
-                        <p class="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 truncate"
-                            x-text="selectedFile ? selectedFile.name : ''"></p>
+                        <p class="text-[17px] 2xl:text-xl font-semibold text-ink truncate" x-text="selectedFile.name" :title="selectedFile.name"></p>
+                        <p class="text-sm text-ink-2 tabular-nums"
+                            x-text="selectedFile.extension + (selectedFile.sizeFormatted ? ', ' + selectedFile.sizeFormatted : '')"></p>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0 ml-auto">
+                        <button type="button" @click.stop="triggerBrowse()"
+                            class="h-9 px-3.5 rounded-lg bg-ink/10 hover:bg-ink/15 text-sm font-semibold text-ink transition-colors cursor-pointer">
+                            Cambiar
+                        </button>
+                        <button type="button" @click.stop="removeFile()"
+                            class="h-9 px-3.5 rounded-lg hover:bg-ink/10 text-sm font-semibold text-ink-2 hover:text-ink transition-colors cursor-pointer">
+                            Quitar
+                        </button>
                     </div>
                 </div>
+            </template>
 
-                <!-- Barra de progreso -->
-                <div class="relative w-full h-2.5 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden ring-1 ring-inset ring-slate-300/50 dark:ring-slate-700/60"
-                    role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(processingProgress)">
-                    <div class="h-full rounded-full bg-blue-600 transition-[width] duration-700 ease-out"
-                        :style="`width: ${processingProgress}%`"></div>
+            <!-- C. Separando -->
+            <template x-if="isProcessing">
+                <div class="w-full max-w-xl 2xl:max-w-2xl">
+                    <div class="flex items-center gap-4">
+                        <span class="w-12 h-12 2xl:w-14 2xl:h-14 shrink-0 rounded-xl bg-accent/10 text-accent-ink grid place-items-center" aria-hidden="true">
+                            <svg class="w-6 h-6 animate-spin [animation-duration:1.4s]" fill="none" viewBox="0 0 24 24">
+                                <circle class="opacity-25" cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.5"></circle>
+                                <path class="opacity-90" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" d="M21 12a9 9 0 00-9-9"></path>
+                            </svg>
+                        </span>
+                        <div class="flex-1 min-w-0">
+                            <p class="text-[17px] 2xl:text-xl font-semibold text-ink truncate" x-text="selectedFile ? selectedFile.name : ''"></p>
+                            <!-- Solo la fase se anuncia a lectores de pantalla; el porcentaje cambiaría demasiado a menudo -->
+                            <p class="text-sm text-ink-2 truncate" role="status" x-text="processingStep"></p>
+                        </div>
+                        <span class="shrink-0 text-[17px] 2xl:text-xl font-semibold text-ink tabular-nums" x-text="Math.round(processingProgress) + ' %'"></span>
+                    </div>
+                    <div class="mt-4 flex items-center gap-3">
+                        <div class="flex-1 h-1.5 rounded-full bg-ink/10 overflow-hidden"
+                            role="progressbar" aria-label="Progreso de la separación" aria-valuemin="0" aria-valuemax="100"
+                            :aria-valuenow="Math.round(processingProgress)">
+                            <div class="h-full rounded-full bg-accent transition-[width] duration-700 ease-out"
+                                :style="`width: ${processingProgress}%`"></div>
+                        </div>
+                        <!-- Cancelar: detiene Demucs en el servidor; la canción queda lista para reintentar -->
+                        <button type="button" x-show="canCancel" @click.stop="cancelSeparation()" :disabled="isCancelling"
+                            class="shrink-0 h-8 px-3 rounded-lg hover:bg-ink/10 text-sm font-semibold text-ink-2 hover:text-ink transition-colors cursor-pointer disabled:cursor-wait disabled:opacity-60"
+                            title="Detener la separación">
+                            <span x-text="isCancelling ? 'Cancelando…' : 'Cancelar'"></span>
+                        </button>
+                    </div>
                 </div>
-            </div>
-        </template>
-    </div>
-    </div>
-
-    <!-- ======================================================== -->
-    <!-- PESTAÑA 2: DESCARGAR DESDE ENLACE (solo visual)          -->
-    <!-- TODO: conectar con el backend (descarga + conversión con ffmpeg). -->
-    <!-- ======================================================== -->
-    <div id="source-panel-url" role="tabpanel" aria-labelledby="source-tab-url"
-        x-show="sourceTab === 'url' && !isProcessing" x-cloak
-        class="w-full rounded-xl bg-[#E6ECF5] dark:bg-slate-900 border-2 border-transparent dark:border-slate-700/60 py-5 sm:py-6 lg:py-6 compact:py-4 px-5 sm:px-8 flex flex-col items-center justify-center gap-4 compact:gap-3 min-h-[250px] sm:min-h-[275px] lg:min-h-[300px] xl:min-h-[330px] compact:min-h-[210px] compact-xl:min-h-[245px]">
-
-        <!-- Encabezado del panel -->
-        <div class="flex flex-col items-center gap-3 text-center">
-            <div
-                class="w-14 h-14 sm:w-16 sm:h-16 compact:w-12 compact:h-12 rounded-full bg-white dark:bg-slate-800 flex items-center justify-center shadow-2xs text-blue-600 dark:text-blue-400">
-                <svg class="w-7 h-7 compact:w-6 compact:h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round"
-                        d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
-                </svg>
-            </div>
-            <div class="space-y-1">
-                <p class="text-xl sm:text-2xl compact:text-xl font-bold text-slate-900 dark:text-slate-100 leading-tight">
-                    Pega el enlace de tu canción
-                </p>
-                <p class="text-sm text-slate-600 dark:text-slate-400">
-                    Descargamos el audio por ti y lo dejamos listo para separar
-                </p>
-            </div>
-        </div>
-
-        <!-- Fila de entrada: campo + acción (entrada enlazada al estilo GNOME) -->
-        <div class="w-full max-w-2xl flex flex-col sm:flex-row items-stretch gap-2">
-            <label for="audio-url-input" class="sr-only">Enlace del audio</label>
-            <div class="relative flex-1">
-                <svg class="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" fill="none"
-                    stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round"
-                        d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
-                </svg>
-                <input type="url" id="audio-url-input" inputmode="url" autocomplete="off" spellcheck="false"
-                    placeholder="https://www.youtube.com/watch?v=…"
-                    class="w-full h-11 pl-10 pr-3.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-300/80 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 shadow-2xs transition focus:outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/15">
-            </div>
-            <button type="button"
-                class="h-11 inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-sm font-bold shadow-sm transition cursor-pointer">
-                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                </svg>
-                <span>Descargar audio</span>
-            </button>
-        </div>
-
-        <!-- Orígenes compatibles (mismas etiquetas que los formatos del dropzone) -->
-        <div class="flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm">
-            <span class="text-slate-600 dark:text-slate-400 font-medium pr-0.5">Compatible con</span>
-            <span
-                class="px-2.5 py-1 rounded-md bg-white font-bold text-slate-700 border border-slate-300/80 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600 shadow-2xs">YouTube</span>
-            <span
-                class="px-2.5 py-1 rounded-md bg-white font-bold text-slate-700 border border-slate-300/80 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600 shadow-2xs">SoundCloud</span>
-            <span
-                class="px-2.5 py-1 rounded-md bg-white font-bold text-slate-700 border border-slate-300/80 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600 shadow-2xs">Enlace directo</span>
+            </template>
         </div>
     </div>
+
+    <!-- Las 4 pistas que se obtienen -->
+    {% include "components/instrument_selector.html" %}
+  </section>
+
+  <!-- Aviso de error de validación o de la separación -->
+  <div x-show="errorMessage" x-cloak role="alert"
+      class="w-full rounded-xl bg-rose-500/10 ring-1 ring-inset ring-rose-500/25 pl-4 pr-2 py-2.5 flex items-center justify-between gap-3 text-sm text-rose-800 dark:text-rose-200">
+      <div class="flex items-center gap-2.5 min-w-0">
+          <svg class="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          <span x-text="errorMessage" class="font-medium"></span>
+      </div>
+      <button type="button" @click="errorMessage = ''" aria-label="Cerrar aviso"
+          class="w-8 h-8 shrink-0 rounded-lg grid place-items-center text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 transition-colors cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+      </button>
   </div>
-
-    <!-- Banner de Validación / Error en el Cliente -->
-    <div x-show="errorMessage" x-cloak
-        class="w-full max-w-xl mx-auto rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 px-4 py-3 flex items-center justify-between gap-3 shadow-2xs text-rose-900 dark:text-rose-200 text-xs sm:text-sm">
-        <div class="flex items-center gap-2.5">
-            <svg class="w-4 h-4 text-rose-600 shrink-0" fill="none" stroke="currentColor" stroke-width="2"
-                viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round"
-                    d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-            </svg>
-            <span x-text="errorMessage" class="font-medium"></span>
-        </div>
-        <button type="button" @click="errorMessage = ''"
-            class="text-rose-500 hover:text-rose-800 p-1 rounded-md transition cursor-pointer" title="Cerrar aviso">
-            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-        </button>
-    </div>
 </div>

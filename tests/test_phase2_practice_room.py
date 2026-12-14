@@ -94,14 +94,14 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     app.dependency_overrides.clear()
 
 
-def test_home_lists_user_created_rehearsal_rooms(client: TestClient) -> None:
+def test_home_lists_user_created_rehearsal_rooms(client: TestClient, separate_and_wait) -> None:
     # Crear y separar una sesión real de usuario
     up_res = client.post(
         "/api/sessions/upload",
         files={"file": ("mi_blues_favorito.mp3", VALID_MP3_BYTES, "audio/mpeg")},
     )
     session_id = up_res.json()["session_id"]
-    client.post(f"/api/sessions/{session_id}/separate")
+    separate_and_wait(client, session_id)
 
     # Consultar la pantalla de inicio (/)
     home_res = client.get("/")
@@ -111,13 +111,13 @@ def test_home_lists_user_created_rehearsal_rooms(client: TestClient) -> None:
     assert "Mi Blues Favorito" in html
 
 
-def test_practice_room_hydrates_real_stems_json_for_user_session(client: TestClient) -> None:
+def test_practice_room_hydrates_real_stems_json_for_user_session(client: TestClient, separate_and_wait) -> None:
     up_res = client.post(
         "/api/sessions/upload",
         files={"file": ("funk_groove.mp3", VALID_MP3_BYTES, "audio/mpeg")},
     )
     session_id = up_res.json()["session_id"]
-    client.post(f"/api/sessions/{session_id}/separate")
+    separate_and_wait(client, session_id)
 
     practice_res = client.get(f"/practice?session={session_id}")
     assert practice_res.status_code == 200
@@ -144,7 +144,7 @@ def test_practice_room_hydrates_real_stems_json_for_user_session(client: TestCli
     assert song_config["stems"]["drums"] == f"/storage/{session_id}/stems/drums.mp3"
 
 
-def test_home_lists_more_than_ten_ready_projects(client: TestClient) -> None:
+def test_home_lists_more_than_ten_ready_projects(client: TestClient, separate_and_wait) -> None:
     """Con el antiguo límite de 10, el 11.º proyecto desaparecía de "Mis proyectos" sin aviso."""
     session_ids = []
     for i in range(12):
@@ -154,7 +154,7 @@ def test_home_lists_more_than_ten_ready_projects(client: TestClient) -> None:
             files={"file": (f"tema_{i}.mp3", VALID_MP3_BYTES + f" toma {i}".encode(), "audio/mpeg")},
         )
         session_id = up_res.json()["session_id"]
-        assert client.post(f"/api/sessions/{session_id}/separate").json()["status"] == "ready"
+        assert separate_and_wait(client, session_id)[1]["status"] == "ready"
         session_ids.append(session_id)
 
     html = client.get("/").text
@@ -185,37 +185,49 @@ def test_practice_room_links_original_audio_with_its_real_extension(client: Test
     assert song_config["stems"] == {name: expected for name in ("vocals", "drums", "bass", "other")}
 
 
-def test_practice_room_shows_projects_sidebar_and_marks_open_session(client: TestClient) -> None:
+def test_practice_room_shows_projects_sidebar_and_marks_open_session(client: TestClient, separate_and_wait) -> None:
     """La sala incluye el panel "Mis proyectos" para cambiar de sesión sin volver al inicio."""
     ids = []
     for name, content in (("tema_uno.mp3", VALID_MP3_BYTES), ("tema_dos.mp3", VALID_MP3_BYTES + b" dos")):
         up = client.post("/api/sessions/upload", files={"file": (name, content, "audio/mpeg")})
-        sep = client.post(f"/api/sessions/{up.json()['session_id']}/separate")
-        ids.append(sep.json()["session_id"])
+        _, separated = separate_and_wait(client, up.json()["session_id"])
+        ids.append(separated["session_id"])
     first_id, second_id = ids
 
     html = client.get(f"/practice?session={first_id}").text
     assert 'aria-label="Mis proyectos"' in html
-    assert f'href="/practice?session={second_id}"' in html  # se puede saltar a la otra sesión
-    assert html.count('aria-current="page"') == 1
-    active_link = html.split('aria-current="page"')[0].rsplit("<a ", 1)[1]
+    sidebar = _projects_sidebar(html)
+    assert f'href="/practice?session={second_id}"' in sidebar  # se puede saltar a la otra sesión
+    assert sidebar.count('aria-current="page"') == 1
+    active_link = sidebar.split('aria-current="page"')[0].rsplit("<a ", 1)[1]
     assert f"/practice?session={first_id}" in active_link
 
     # Inicio y sala vacía: mismo panel, sin sesión marcada
     for url in ("/", "/practice"):
         page = client.get(url).text
-        assert 'aria-label="Mis proyectos"' in page
-        assert f"/practice?session={first_id}" in page
-        assert 'aria-current="page"' not in page
+        sidebar = _projects_sidebar(page)
+        assert f"/practice?session={first_id}" in sidebar
+        assert 'aria-current="page"' not in sidebar
 
 
-def test_practice_without_session_has_no_placeholder_heading(client: TestClient) -> None:
-    """Sin ?session= la sala no inventa un encabezado ("Sesión de Ensayo")."""
+def _projects_sidebar(html: str) -> str:
+    """El marcado del panel "Mis proyectos" (la cabecera marca aparte la vista actual)."""
+    start = html.index('aria-label="Mis proyectos"')
+    return html[start:html.index("</aside>", start)]
+
+
+def test_practice_without_session_shows_an_empty_state_not_a_fake_console(client: TestClient) -> None:
+    """Sin ?session= no hay audio: ni encabezado inventado ("Sesión de Ensayo"), ni consola con una duración
+    ficticia que "reproduce" sin sonido; un estado vacío que lleva a elegir o separar una canción."""
     res = client.get("/practice")
     assert res.status_code == 200
     assert "Sesión de Ensayo" not in res.text
-    assert "<h1" not in res.text
-    assert "<title>Pista Libre</title>" in res.text
+    assert "<title>Sala de ensayo – Pista Libre</title>" in res.text
+    assert 'id="song-config-data"' not in res.text and "practiceRoom()" not in res.text
+    assert "3:45" not in res.text
+    headings = re.findall(r"<h1[^>]*>\s*([^<]+?)\s*</h1>", re.sub(r"<dialog\b.*?</dialog>", "", res.text, flags=re.S))
+    assert headings == ["Elige un proyecto"]
+    assert 'href="/"' in res.text.split("Elige un proyecto")[1]
 
 
 def test_static_demo_sessions_are_gone(client: TestClient) -> None:
@@ -268,7 +280,7 @@ def test_sha256_cache_reuses_existing_session_without_rerunning_demucs(
 
 
 def test_manual_deletion_of_storage_directories_self_heals_without_500(
-    client: TestClient, tmp_path: Path
+    client: TestClient, tmp_path: Path, separate_and_wait
 ) -> None:
     """Simula el borrado manual de carpetas dentro de /storage y verifica que refrescar no lance 500."""
     import shutil
@@ -278,7 +290,7 @@ def test_manual_deletion_of_storage_directories_self_heals_without_500(
         files={"file": ("cancion_borrada.mp3", VALID_MP3_BYTES, "audio/mpeg")},
     )
     session_id = up_res.json()["session_id"]
-    client.post(f"/api/sessions/{session_id}/separate")
+    separate_and_wait(client, session_id)
 
     # El usuario borra manualmente el directorio de la sesión en /storage
     shutil.rmtree(tmp_path / session_id, ignore_errors=True)
@@ -290,7 +302,7 @@ def test_manual_deletion_of_storage_directories_self_heals_without_500(
 
     practice_res = client.get(f"/practice?session={session_id}")
     assert practice_res.status_code == 200
-    assert "Sesión no encontrada" in practice_res.text
+    assert "Proyecto no encontrado" in practice_res.text
 
 
 def test_storage_auto_indexes_preexisting_disk_sessions_for_sha256_cache(
@@ -327,3 +339,62 @@ def test_storage_auto_indexes_preexisting_disk_sessions_for_sha256_cache(
     assert not (tmp_path / new_session.session_id).exists()
 
 
+
+
+@pytest.mark.parametrize(("url", "current_label"), [("/", "Inicio"), ("/practice", "Sala de ensayo")])
+def test_header_marks_the_current_view(client: TestClient, url: str, current_label: str) -> None:
+    """La cabecera marca la vista actual (aria-current) en su selector, y solo esa."""
+    html = client.get(url).text
+    header = html[html.index("<header"):html.index("</header>")]
+    marked = re.findall(r'aria-current="page"[^>]*>.*?<span>([^<]+)</span>', header, re.S)
+    # Escritorio y menú móvil: el mismo destino marcado en ambos
+    assert marked == [current_label, current_label]
+
+
+def test_projects_sidebar_rows_and_delete_confirmation(client: TestClient, separate_and_wait) -> None:
+    """Cada fila: monograma y nombre; borrar pide confirmación en un <dialog> propio, no con confirm()."""
+    up = client.post("/api/sessions/upload", files={"file": ("you_rock_my_world.mp3", VALID_MP3_BYTES, "audio/mpeg")})
+    _, separated = separate_and_wait(client, up.json()["session_id"])
+    session_id = separated["session_id"]
+
+    sidebar = _projects_sidebar(client.get(f"/practice?session={session_id}").text)
+    assert "You Rock My World" in sidebar
+    assert re.search(r'aria-hidden="true"\s+class="[^"]*">YR</span>', sidebar)  # monograma de las dos primeras palabras
+    assert "4 pistas" not in sidebar.split("<dialog")[0]  # en la fila es un dato constante: no informa
+    assert 'aria-label="Eliminar proyecto You Rock My World"' in sidebar
+    assert f'data-session-id="{session_id}"' in sidebar
+    assert "<dialog" in sidebar and "showModal()" in sidebar
+    assert "confirm(" not in sidebar and "alert(" not in sidebar
+
+
+def test_practice_tracks_follow_the_single_stem_source(client: TestClient, separate_and_wait) -> None:
+    """Las 4 pistas de la sala usan los mismos nombres que el inicio y sus controles se anuncian bien."""
+    up = client.post("/api/sessions/upload", files={"file": ("tema.mp3", VALID_MP3_BYTES, "audio/mpeg")})
+    _, separated = separate_and_wait(client, up.json()["session_id"])
+    html = client.get(f"/practice?session={separated['session_id']}").text
+
+    assert re.findall(r'role="group" aria-label="Pista ([^"]+)"', html) == ["Voz", "Batería", "Bajo", "Otros"]
+    for name in ("Voz", "Batería", "Bajo", "Otros"):
+        assert f'aria-label="Silenciar {name}"' in html and f'aria-label="Solo de {name}"' in html
+        assert f'aria-label="Volumen de {name}"' in html
+    assert html.count(":aria-pressed=") == 8
+    assert re.findall(r'data-waveform data-stem="(\w+)"', html) == ["vocals", "drums", "bass", "other"]
+    for old in ("Voces", "Guitarras,teclados", "MUTE"):
+        assert old not in html
+
+
+def test_practice_position_is_a_keyboard_ruler_not_a_second_scrubber(client: TestClient, separate_and_wait) -> None:
+    """La posición se elige en la regla de tiempo de las pistas (sin deslizador aparte), accesible por teclado."""
+    up = client.post("/api/sessions/upload", files={"file": ("tema.mp3", VALID_MP3_BYTES, "audio/mpeg")})
+    _, separated = separate_and_wait(client, up.json()["session_id"])
+    html = client.get(f"/practice?session={separated['session_id']}").text
+
+    ruler = re.search(r'<div role="slider"[^>]*>', html, re.S)
+    assert ruler is not None
+    tag = ruler.group(0)
+    for attr in ('tabindex="0"', 'aria-label="Posición en la canción"', 'aria-valuemin="0"',
+                 ":aria-valuemax=", ":aria-valuenow=", ":aria-valuetext=", '@keydown="onRulerKey($event)"'):
+        assert attr in tag
+    assert html.count('role="slider"') == 1
+    assert 'x-model="playbackProgress"' not in html  # el antiguo deslizador de posición
+    assert 'aria-label="Volumen general"' in html and 'aria-label="Volver al inicio"' in html

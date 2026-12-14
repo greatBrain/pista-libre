@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es" class="h-full bg-slate-100">
+<html lang="es" class="h-full">
 
 <head>
     <meta charset="UTF-8">
@@ -8,7 +8,45 @@
 
     <link rel="icon" href="/assets/img/icons/music-symbol.svg">
 
-    <!-- Tipografía Inter -->
+    <!-- Tema antes de pintar nada: la elección guardada o, si no hay, la del sistema (evita el destello claro) -->
+    <script>
+        (function () {
+            var root = document.documentElement;
+            var system = window.matchMedia('(prefers-color-scheme: dark)');
+
+            function apply(dark) {
+                // Sin transiciones durante el cambio: si no, lo que tiene transition-colors se funde y el
+                // resto cambia de golpe, y el cambio de tema se ve desigual. Se salva lo marcado con data-theme-motion
+                // (la perilla del interruptor: su deslizamiento es la respuesta al clic).
+                var freeze = document.createElement('style');
+                freeze.textContent = ':not([data-theme-motion]),::before,::after{transition:none!important}';
+                document.head.appendChild(freeze);
+                root.classList.toggle('dark', dark);
+                window.getComputedStyle(document.body || root).opacity; // fuerza el estilo ya sin transiciones
+                requestAnimationFrame(function () { freeze.remove(); });
+                var toggle = document.getElementById('theme-toggle');
+                if (toggle) toggle.checked = dark;
+            }
+
+            function preferred() {
+                var saved = localStorage.getItem('theme');
+                return saved ? saved === 'dark' : system.matches;
+            }
+
+            // Elección explícita del usuario (interruptor de la cabecera)
+            window.setTheme = function (dark) {
+                localStorage.setItem('theme', dark ? 'dark' : 'light');
+                apply(dark);
+            };
+
+            root.classList.toggle('dark', preferred());
+            // Sin elección guardada, seguir al sistema también en vivo; y sincronizar otras pestañas
+            system.addEventListener('change', function () { if (!localStorage.getItem('theme')) apply(system.matches); });
+            window.addEventListener('storage', function (e) { if (e.key === 'theme') apply(preferred()); });
+        })();
+    </script>
+
+    <!-- Tipografía Inter (la fuente de GNOME, Adwaita Sans, deriva de ella) -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -22,18 +60,31 @@
                     fontFamily: {
                         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
                     },
+                    // Colores del tema: variables CSS de style.css (cambian con .dark). Formato
+                    // 'rgb(var(--x) / <alpha-value>)' para que funcionen los modificadores de opacidad (bg-ink/10).
                     colors: {
-                        brand: {
-                            50: '#f0f7ff',
-                            100: '#e0effe',
-                            200: '#bae0fd',
-                            500: '#3b82f6',
-                            600: '#2563eb',
-                            700: '#1d4ed8',
+                        window: 'rgb(var(--c-window) / <alpha-value>)',
+                        sidebar: 'rgb(var(--c-sidebar) / <alpha-value>)',
+                        card: 'rgb(var(--c-card) / <alpha-value>)',
+                        ink: {
+                            DEFAULT: 'rgb(var(--c-ink) / <alpha-value>)',
+                            2: 'rgb(var(--c-ink-2) / <alpha-value>)',
+                        },
+                        accent: {
+                            DEFAULT: 'rgb(var(--c-accent) / <alpha-value>)',
+                            hover: 'rgb(var(--c-accent-hover) / <alpha-value>)',
+                            ink: 'rgb(var(--c-accent-ink) / <alpha-value>)',
+                        },
+                        stem: {
+                            vocals: 'rgb(var(--c-stem-vocals) / <alpha-value>)',
+                            drums: 'rgb(var(--c-stem-drums) / <alpha-value>)',
+                            bass: 'rgb(var(--c-stem-bass) / <alpha-value>)',
+                            other: 'rgb(var(--c-stem-other) / <alpha-value>)',
                         },
                     },
                     boxShadow: {
-                        'card': '0 1px 3px 0 rgba(15, 23, 42, 0.05), 0 2px 6px -1px rgba(15, 23, 42, 0.04)',
+                        card: 'var(--shadow-card)',
+                        raised: 'var(--shadow-raised)',
                     }
                 }
             },
@@ -52,16 +103,16 @@
     </script>
 
     <!-- Estilos externos desacoplados -->
-    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="{{ asset_url('/static/css/style.css') }}">
     <!-- Howler.js: Motor de audio Web Audio API para salas multitrack -->
     <script defer src="https://cdn.jsdelivr.net/npm/howler@2.2.4/dist/howler.min.js"></script>
     <!-- Controlador cliente de Pista Libre -->
-    <script defer src="/static/js/app.js"></script>
+    <script defer src="{{ asset_url('/static/js/app.js') }}"></script>
     <!-- Alpine.js: Interactividad ligera de UI local -->
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
 </head>
 
-<body class="h-full font-sans bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-200 transition-colors duration-500 antialiased selection:bg-brand-100 selection:text-brand-700 flex flex-col"
+<body class="h-full font-sans bg-window text-ink antialiased selection:bg-accent/20 flex flex-col"
     x-data="{ mobileMenuOpen: false }">
 
     <!-- Navbar superior horizontal en Desktop y cabecera móvil -->

@@ -1,17 +1,21 @@
 """Gestor de almacenamiento de sesiones y validación de archivos para Pista Libre.
 
 Responsabilidad:
-- Validar archivos de audio cargados por el usuario (nombres, extensiones, tamaño real y magic bytes).
+- Validar archivos de audio cargados por el usuario (nombres, extensiones, tamaño real y magic bytes)
+  y, ya guardados, analizarlos con ffprobe (¿es audio legible?, ¿cuánto dura?).
 - Gestionar los archivos físicos en disco (streaming anti-OOM de 64 KB y cálculo de hash SHA-256 al vuelo).
 - Delegar la persistencia de metadatos y estados al repositorio desacoplado en SQLite (SessionRepository).
 - Auto-reconciliar el estado cuando el usuario elimina carpetas manualmente en /storage (Self-Healing).
 """
 import hashlib
+import json
 import logging
 import os
 import re
 import shutil
+import subprocess
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 from fastapi import UploadFile
@@ -83,6 +87,37 @@ class FileValidationError(StorageError):
 class FileSizeExceededError(StorageError):
     """Lanzada cuando el tamaño del archivo supera la cuota máxima permitida."""
     pass
+
+
+class InsufficientStorageError(StorageError):
+    """Lanzada cuando el disco del servidor no tiene espacio libre suficiente para otra subida."""
+    pass
+
+
+@dataclass(frozen=True)
+class AudioProbe:
+    """Lo que ffprobe dice de un archivo: si tiene pista de audio y su duración (None si no la sabe)."""
+
+    has_audio: bool
+    duration_seconds: Optional[float]
+
+
+def ffprobe_available() -> bool:
+    """True si ffprobe (parte de FFmpeg) está en el PATH."""
+    return shutil.which("ffprobe") is not None
+
+
+def _parse_seconds(raw: object) -> Optional[float]:
+    """Segundos de un campo de ffprobe ("123.45"), o None si falta o es "N/A"."""
+    try:
+        return float(raw) if raw not in (None, "N/A") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _format_minutes(seconds: float) -> str:
+    minutes, secs = divmod(int(round(seconds)), 60)
+    return f"{minutes}:{secs:02d}"
 
 
 # ============================================================================
@@ -207,29 +242,40 @@ class StorageManager:
             except Exception:
                 continue
 
-    INTERRUPTED_MESSAGE = "La separación se interrumpió. Vuelve a intentarlo."
+    INTERRUPTED_MESSAGE = "La separación se interrumpió varias veces. Vuelve a intentarlo."
+    # Arranques de una separación sin llegar a terminarla antes de rendirse: protege contra una
+    # canción que tumba el proceso (p. ej. por falta de memoria) y lo haría en cada reinicio
+    MAX_START_ATTEMPTS = 2
     _ORPHAN_STEM_DIRS: tuple[str, ...] = ("stems.tmp", "stems.old")
 
-    def recover_interrupted_sessions(self) -> int:
+    def recover_interrupted_sessions(self) -> list[str]:
         """Recuperación al arrancar el servidor, tras una caída o un reinicio.
 
-        1. Toda sesión que quedó en PROCESSING pasa a ERROR con un mensaje accionable: en un
-           proceso recién iniciado no hay ninguna separación en curso que pueda terminarla.
+        1. Las sesiones que quedaron en PROCESSING o QUEUED vuelven a QUEUED para reencolarse.
+           Si una ya se empezó MAX_START_ATTEMPTS veces sin terminar, pasa a ERROR.
         2. Se barren las carpetas stems.tmp/ y stems.old/ que deja una separación cortada a
            medias (escritura atómica del paso 02); stems/ nunca se toca.
 
-        Debe llamarse solo al arrancar, antes de aceptar peticiones. Retorna cuántas sesiones
-        se recuperaron.
+        Debe llamarse solo al arrancar, antes de aceptar peticiones. Retorna los IDs a reencolar en
+        orden de llegada: primero la que estaba en curso y después las que esperaban en la cola.
         """
-        recovered = 0
-        for session in self.repository.list_by_status(SessionStatus.PROCESSING):
+        interrupted = (
+            self.repository.list_by_status(SessionStatus.PROCESSING, oldest_first=True)
+            + self.repository.list_by_status(SessionStatus.QUEUED, oldest_first=True)
+        )
+        to_requeue: list[str] = []
+        for session in interrupted:
+            session_id = session.session_id
             try:
-                self.update_session(
-                    session.session_id,
-                    status=SessionStatus.ERROR,
-                    error_message=self.INTERRUPTED_MESSAGE,
-                )
-                recovered += 1
+                if self.repository.get_attempts(session_id) >= self.MAX_START_ATTEMPTS:
+                    self.update_session(
+                        session_id, status=SessionStatus.ERROR, error_message=self.INTERRUPTED_MESSAGE
+                    )
+                    logger.warning("La sesión %s se interrumpió %d veces: pasa a error.",
+                                   session_id, self.MAX_START_ATTEMPTS)
+                else:
+                    self.update_session(session_id, status=SessionStatus.QUEUED)
+                    to_requeue.append(session_id)
             except SessionNotFoundError:
                 # Su carpeta ya no existe: get_session acaba de purgar el registro (Self-Healing)
                 continue
@@ -244,9 +290,9 @@ class StorageManager:
                 if orphan.is_dir():
                     shutil.rmtree(orphan, ignore_errors=True)
 
-        if recovered:
-            logger.warning("%d sesión(es) interrumpida(s) pasan a estado error.", recovered)
-        return recovered
+        if to_requeue:
+            logger.info("%d separación(es) interrumpida(s) vuelven a la cola.", len(to_requeue))
+        return to_requeue
 
     def validate_audio_file(self, upload_file: UploadFile) -> str:
         """Valida nombre, extensión normalizada y firma binaria del archivo.
@@ -278,6 +324,77 @@ class StorageManager:
             )
 
         return ext
+
+    def ensure_free_disk_space(self) -> None:
+        """Rechaza la subida si quedan menos de settings.min_free_disk_bytes libres en el disco de storage."""
+        self._ensure_storage_dir()
+        free = shutil.disk_usage(self.storage_dir).free
+        if free < settings.min_free_disk_bytes:
+            logger.warning("Subida rechazada: solo quedan %d MB libres en %s", free // (1024 * 1024), self.storage_dir)
+            raise InsufficientStorageError(
+                "El servidor no tiene espacio libre suficiente para guardar otra canción."
+            )
+
+    def probe_audio(self, path: Path) -> AudioProbe:
+        """Analiza el archivo con ffprobe. Lanza FileValidationError si no se puede leer como audio."""
+        command = [
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=duration:stream=codec_type,duration",
+            "-of", "json", str(path),
+        ]
+        try:
+            result = subprocess.run(
+                command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=settings.ffprobe_timeout_seconds, check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise FileValidationError("No se pudo analizar el archivo de audio a tiempo.") from exc
+        if result.returncode != 0:
+            logger.info("ffprobe rechazó %s: %s", path.name, result.stderr.strip()[:300])
+            raise FileValidationError(
+                "No se puede leer el audio: el archivo está dañado o no es un archivo de audio real."
+            )
+        try:
+            data = json.loads(result.stdout or "{}")
+        except json.JSONDecodeError as exc:
+            raise FileValidationError("No se pudo analizar el archivo de audio.") from exc
+
+        audio_streams = [s for s in data.get("streams", []) if s.get("codec_type") == "audio"]
+        # La del contenedor; si no la hay, la mayor de las pistas de audio
+        format_duration = _parse_seconds(data.get("format", {}).get("duration"))
+        stream_durations = [d for d in (_parse_seconds(s.get("duration")) for s in audio_streams) if d is not None]
+        duration = format_duration if format_duration is not None else max(stream_durations, default=None)
+        return AudioProbe(has_audio=bool(audio_streams), duration_seconds=duration)
+
+    def validate_saved_audio(self, session_id: str) -> Optional[AudioProbe]:
+        """Comprueba con ffprobe que el original guardado es audio que Demucs podrá procesar.
+
+        Rechaza (FileValidationError) si no se puede leer, si no tiene pista de audio, si no se sabe
+        cuánto dura, si dura 0 s o si supera settings.max_duration_seconds. Sin ffprobe instalado la comprobación se omite (se
+        registra) para no romper instalaciones sin FFmpeg; retorna None en ese caso.
+        """
+        path = self.find_original_audio(session_id)
+        if path is None:
+            raise SessionNotFoundError(f"La sesión '{session_id}' no tiene archivo original.")
+        if not ffprobe_available():
+            logger.warning("ffprobe no está instalado: se omite la validación del audio de %s", session_id)
+            return None
+
+        probe = self.probe_audio(path)
+        if not probe.has_audio:
+            raise FileValidationError("El archivo no contiene ninguna pista de audio.")
+        if probe.duration_seconds is None:
+            # Sin duración no se puede aplicar el límite (que protege la CPU), así que no se acepta.
+            # Es lo que ffprobe devuelve, por ejemplo, para un WAV sin muestras
+            raise FileValidationError("No se pudo determinar la duración del audio; el archivo podría estar vacío.")
+        if probe.duration_seconds <= 0:
+            raise FileValidationError("El archivo de audio está vacío (dura 0 segundos).")
+        if probe.duration_seconds > settings.max_duration_seconds:
+            raise FileValidationError(
+                f"La canción dura {_format_minutes(probe.duration_seconds)} min y el máximo es de "
+                f"{_format_minutes(settings.max_duration_seconds)} min."
+            )
+        return probe
 
     def _check_magic_bytes(self, ext: str, header: bytes) -> bool:
         """Comprueba si los primeros bytes coinciden con la cabecera esperada."""

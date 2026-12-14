@@ -10,6 +10,7 @@ python-dotenv>=1.0.0
 torch>=2.2.0
 demucs>=4
 lameenc>=1.7.0
+numpy>=1.26  # picos de la forma de onda (ya la instala torch; se declara porque se usa directamente)
 huggingface-hub>=0.25.0
 
 # Pruebas Automatizadas

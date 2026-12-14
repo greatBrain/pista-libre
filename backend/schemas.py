@@ -14,10 +14,13 @@ class HealthResponse(BaseModel):
     version: str = Field(..., examples=["0.1.0"])
     # False mientras el modelo de Demucs se precarga al arrancar; en modo simulado siempre True
     model_ready: bool = Field(..., examples=[True])
+    # Sin ffprobe (FFmpeg) las subidas no se analizan: se aceptan solo por extensión y firma
+    ffmpeg_available: bool = Field(..., examples=[True])
 
 
 class SessionStatus(str, Enum):
     PENDING = "pending"
+    QUEUED = "queued"  # en la cola de separación, esperando su turno
     PROCESSING = "processing"
     READY = "ready"
     ERROR = "error"

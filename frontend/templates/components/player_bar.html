@@ -1,67 +1,48 @@
-<!-- Barra de Controles de Reproducción / Master Transport Console -->
-<div
-    class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 pb-6 bg-[#2a2f38] border border-white/10 p-3 rounded-xl">
-    <!-- 1. Play / Pause + Reiniciar + Reloj de Tiempo -->
-    <div class="flex items-center justify-between sm:justify-start gap-2.5 sm:gap-3.5">
-        <div class="flex items-center gap-2 sm:gap-2.5">
-            <!-- Botón Play / Pause Principal -->
-            <button type="button" @click="togglePlay()" :disabled="isLoading"
-                :class="isLoading ? 'opacity-60 cursor-wait bg-slate-700 text-slate-300' : 'bg-blue-500 hover:bg-blue-400 active:scale-95 cursor-pointer shadow-sm shadow-blue-500/20 text-slate-950'"
-                class="w-14 h-14 rounded-full flex items-center justify-center transition-all shrink-0"
-                :title="isLoading ? 'Cargando pistas de audio...' : (isPlaying ? 'Pausar ensayo (Espacio)' : 'Reproducir ensayo (Espacio)')">
-                <svg x-show="isLoading" x-cloak class="w-5 h-5 animate-spin text-white" fill="none" viewBox="0 0 24 24">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
-                </svg>
-                <svg x-show="!isLoading && !isPlaying" class="w-8 h-8 fill-current ml-0.5" viewBox="0 0 24 24">
-                    <path d="M8 5v14l11-7z" />
-                </svg>
-                <svg x-show="!isLoading && isPlaying" x-cloak class="w-5 h-5 fill-current" viewBox="0 0 24 24">
-                    <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
-                </svg>
-            </button>
+{# Controles de reproducción de la sala, como dos piezas de la cuadrícula de la cabecera (practice.html):
+   [transport] reproducir/pausar, volver al inicio y tiempo; [volume] volumen general.
+   La posición no tiene deslizador propio: se elige en la regla de tiempo y en los carriles de las pistas. #}
 
-            <!-- Botón Reiniciar -->
-            <button type="button" @click="restart()"
-                class="w-10 h-10 rounded-xl bg-[#182438] hover:bg-[#20304A] border border-white/10 text-slate-200 hover:text-sky-300 flex items-center justify-center transition cursor-pointer"
-                title="Volver al inicio (00:00)">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round"
-                        d="M12.066 11.2a1 1 0 000 1.6l5.334 4A1 1 0 0019 16V8a1 1 0 00-1.6-.8l-5.334 4zM4.066 11.2a1 1 0 000 1.6l5.334 4A1 1 0 0011 16V8a1 1 0 00-1.6-.8l-5.334 4z" />
-                </svg>
-            </button>
-        </div>
+<div class="[grid-area:transport] flex items-center gap-2 sm:gap-3">
+    <!-- Reproducir / pausar (también con la barra espaciadora) -->
+    <button type="button" @click="togglePlay()" :disabled="isLoading"
+        class="w-12 h-12 shrink-0 rounded-full grid place-items-center transition-colors"
+        :class="isLoading ? 'bg-ink/10 text-ink-2 cursor-wait' : 'bg-accent hover:bg-accent-hover text-white cursor-pointer shadow-card'"
+        :aria-label="isLoading ? 'Cargando pistas' : (isPlaying ? 'Pausar' : 'Reproducir')"
+        :title="isLoading ? 'Cargando pistas…' : (isPlaying ? 'Pausar (Espacio)' : 'Reproducir (Espacio)')">
+        <svg x-show="isLoading" x-cloak class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="opacity-25" cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.5"></circle>
+            <path stroke="currentColor" stroke-width="2.5" stroke-linecap="round" d="M21 12a9 9 0 00-9-9"></path>
+        </svg>
+        <svg x-show="!isLoading && !isPlaying" class="w-6 h-6 ml-0.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 5.5v13a1 1 0 001.5.86l10.4-6.5a1 1 0 000-1.72L9.5 4.64A1 1 0 008 5.5z" />
+        </svg>
+        <svg x-show="!isLoading && isPlaying" x-cloak class="w-6 h-6 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="6.5" y="5" width="4" height="14" rx="1.2" /><rect x="13.5" y="5" width="4" height="14" rx="1.2" />
+        </svg>
+    </button>
 
-        <!-- Reloj Digital de Tiempo (Consola de audio — contraste oscuro con acento azul sobrio) -->
-        <div
-            class="flex items-baseline gap-1.5 font-mono bg-[#0B121E] text-slate-100 px-3 sm:px-3.5 py-1 sm:py-1.5 rounded-xl border border-white/10">
-            <span class="text-sm sm:text-base lg:text-lg font-bold text-sky-400 tracking-wider"
-                x-text="currentTimeDisplay">00:00</span>
-            <span class="text-xs text-slate-600 font-bold">/</span>
-            <span class="text-xs sm:text-sm text-slate-400 font-medium" x-text="totalTimeDisplay">{{ song_info.duration }}</span>
-        </div>
-    </div>
+    <!-- Volver al inicio -->
+    <button type="button" @click="restart()" aria-label="Volver al inicio" title="Volver al inicio"
+        class="w-10 h-10 shrink-0 rounded-full grid place-items-center text-ink-2 hover:text-ink hover:bg-ink/10 transition-colors cursor-pointer">
+        <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="5" width="2.5" height="14" rx="1" />
+            <path d="M19 6.1v11.8a1 1 0 01-1.53.85L9.6 13.7a2 2 0 010-3.4l7.87-5.05A1 1 0 0119 6.1z" />
+        </svg>
+    </button>
 
-    <!-- 2. Línea de Tiempo Scrubber Central -->
-    <div class="flex-1 max-w-6xl mx-0 sm:mx-4 flex items-center gap-2">
-        <input type="range" min="0" max="100" step="0.2" x-model="playbackProgress" @input="seekTo($event.target.value)"
-            class="w-full cursor-pointer accent-sky-400 h-2 rounded-lg bg-[#1E2D45]" title="Avanzar / retroceder en la canción">
-    </div>
+    <!-- Tiempo -->
+    <p class="ml-1 shrink-0 text-[15px] tabular-nums" aria-label="Tiempo de reproducción">
+        <span class="font-semibold text-ink" x-text="currentTimeDisplay">0:00</span>
+        <span class="text-ink-2"> / <span x-text="totalTimeDisplay">{{ song_info.duration }}</span></span>
+    </p>
+</div>
 
-    <!-- 3. Volumen Máster y Reset de Canales -->
-    <div class="flex items-center justify-between sm:justify-end gap-2.5 sm:gap-3 shrink-0">
-        <!-- Control de Volumen Máster -->
-        <div
-            class="flex items-center gap-2 bg-[#0B121E] border border-white/10 px-2.5 sm:px-3 py-1.5 rounded-2xl">
-            <svg class="w-9 h-9 text-slate-400 shrink-0" fill="none" stroke="currentColor"
-                stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round"
-                    d="M15.536 8.464a5 5 0 010 7.072M12 6l-4 4H4v4h4l4 4V6z" />
-            </svg>
-            <input type="range" min="0" max="100" x-model="masterVolume" @input="applyMixState()"
-                class="w-24 accent-sky-400 cursor-pointer h-2 bg-[#1E2D45] rounded-lg">
-            <span class="text-md font-mono font-bold text-slate-200 w-9 text-right"
-                x-text="masterVolume + '%'">85%</span>
-        </div>
-    </div>
+<!-- Volumen general -->
+<div class="[grid-area:volume] justify-self-end flex items-center gap-2 sm:gap-2.5">
+    <svg class="w-5 h-5 text-ink-2 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072M12 6l-4 4H4v4h4l4 4V6z" />
+    </svg>
+    <input type="range" min="0" max="100" x-model="masterVolume" @input="applyMixState()" aria-label="Volumen general"
+        class="w-20 sm:w-24 lg:w-28 cursor-pointer" :style="`--range-fill: ${masterVolume}%`">
+    <span class="hidden sm:inline w-10 text-right text-xs font-medium text-ink-2 tabular-nums" x-text="masterVolume + ' %'">85 %</span>
 </div>

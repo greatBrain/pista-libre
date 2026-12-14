@@ -19,12 +19,13 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from backend.config import settings
+from backend.jobs import CancelOutcome, separation_queue
 from backend.progress import SEPARATING_SHARE, Phase, demucs_fraction, progress_registry
 from backend.schemas import SessionResponse, SessionStatus, StemsInfo
-from backend.storage_manager import StorageError, StorageManager
+from backend.storage_manager import SessionNotFoundError, StorageError, StorageManager
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,22 @@ logger = logging.getLogger(__name__)
 class AudioProcessingError(StorageError):
     """Lanzada cuando la separación o procesamiento de audio falla."""
     ...
+
+
+class NothingToCancelError(StorageError):
+    """La sesión no está en la cola ni separándose: no hay nada que cancelar."""
+    ...
+
+
+class SeparationCancelled(KeyboardInterrupt):
+    """Detiene una separación en curso desde sus puntos de control.
+
+    Hereda de KeyboardInterrupt porque es el mecanismo que documenta demucs.api ("To abort the
+    separation, raise KeyboardInterrupt" dentro del callback): demucs.apply la deja pasar y cancela
+    los segmentos pendientes. Al ser una clase propia, se captura solo esta: un Ctrl+C real no se
+    confunde con una cancelación del usuario. Como no es Exception, ningún "except Exception" del
+    camino la convierte en un error.
+    """
 
 
 class AudioService:
@@ -42,22 +59,93 @@ class AudioService:
     _separator_lock = threading.Lock()
     # El Separator es único y su callback de progreso es estado compartido: registrar el callback,
     # inferir y retirarlo debe ser exclusivo, o el progreso de una canción acabaría en otra.
-    # (El paso 06 sustituye esta exclusión por una cola de un solo worker.)
+    # La cola (backend/jobs.py) ya serializa las separaciones; este lock garantiza lo mismo frente
+    # al calentamiento de la precarga y a llamadas directas a separate_tracks.
     _inference_lock = threading.Lock()
+    # Comprobación de cancelación de la separación en curso, consultada por los hooks del modelo
+    # (ver _install_cancel_hooks). Solo se asigna con _inference_lock tomado; None = nada que vigilar
+    _active_cancel_check: Optional[Callable[[], None]] = None
 
     def __init__(self, storage_manager: StorageManager) -> None:
         self.storage = storage_manager
 
-    def separate_tracks(self, session_id: str) -> SessionResponse:
-        """Punto de entrada principal: orquesta la separación del audio o reutiliza la caché SHA-256."""
-        session = self.storage.get_session(session_id)
-        session_dir = self.storage.storage_dir / session_id
-        input_audio = session_dir / f"original{Path(session.original_filename).suffix.lower()}"
+    def enqueue_separation(self, session_id: str) -> SessionResponse:
+        """Punto de entrada de POST /separate: resuelve al instante lo que se puede y encola el resto.
 
+        - Ya separada, o duplicada por SHA-256 de otra ya separada: retorna esa sesión (READY).
+        - Ya en la cola o en curso: retorna su estado actual, sin encolarla dos veces.
+        - En otro caso: la marca QUEUED, la encola y la retorna.
+        """
+        finished = self._resolve_without_separating(session_id)
+        if finished is not None:
+            return finished
+
+        if separation_queue.is_pending(session_id):
+            return self.storage.get_session(session_id)
+
+        queued = self.storage.update_session(session_id, status=SessionStatus.QUEUED)
+        self.storage.repository.set_attempts(session_id, 0)  # nueva petición del usuario
+        separation_queue.submit(session_id, self.run_queued_separation)
+        return queued
+
+    def cancel_separation(self, session_id: str) -> SessionResponse:
+        """Punto de entrada de POST /cancel.
+
+        - En espera: se descarta y la sesión vuelve a PENDING al instante.
+        - En curso: se marca; la separación se detiene en su próximo punto de control (en Demucs,
+          al terminar el segmento actual) y la propia tarea deja la sesión en PENDING.
+        Lanza SessionNotFoundError si no existe y NothingToCancelError si no se está separando.
+        """
+        session = self.storage.get_session(session_id)
+        outcome = separation_queue.cancel(session_id)
+        if outcome is CancelOutcome.DISCARDED:
+            logger.info(f"Separación de {session_id} cancelada antes de empezar")
+            return self.storage.update_session(session_id, status=SessionStatus.PENDING)
+        if outcome is CancelOutcome.REQUESTED:
+            logger.info(f"Cancelación pedida para la separación en curso de {session_id}")
+            return session
+        raise NothingToCancelError(f"La sesión '{session_id}' no tiene una separación en curso.")
+
+    @staticmethod
+    def _raise_if_cancelled(session_id: str) -> None:
+        """Punto de control: corta la separación si el usuario la canceló."""
+        if separation_queue.is_cancel_requested(session_id):
+            raise SeparationCancelled()
+
+    def run_queued_separation(self, session_id: str) -> None:
+        """Tarea del worker de la cola. No deduplica: la sesión puede estar consultándose desde el
+        navegador, y descartarla la haría desaparecer (404) a mitad de la espera."""
+        try:
+            session = self.storage.get_session(session_id)
+        except SessionNotFoundError:
+            logger.info(f"La sesión {session_id} se eliminó mientras esperaba en la cola; se omite")
+            return
+        if session.status == SessionStatus.READY and self.storage.has_complete_stems(session_id):
+            return
+        self._run_separation(session_id)
+
+    def separate_tracks(self, session_id: str) -> SessionResponse:
+        """Separación síncrona completa: reutiliza la caché SHA-256 o separa en este mismo hilo."""
+        finished = self._resolve_without_separating(session_id)
+        if finished is not None:
+            return finished
+        return self._run_separation(session_id)
+
+    def _input_audio(self, session: SessionResponse) -> Path:
+        input_audio = (
+            self.storage.storage_dir / session.session_id
+            / f"original{Path(session.original_filename).suffix.lower()}"
+        )
         if not input_audio.is_file():
             raise AudioProcessingError(
-                f"El archivo original de la sesión '{session_id}' no existe en disco."
+                f"El archivo original de la sesión '{session.session_id}' no existe en disco."
             )
+        return input_audio
+
+    def _resolve_without_separating(self, session_id: str) -> Optional[SessionResponse]:
+        """Retorna la sesión final si no hace falta separar (ya lista o duplicada); si no, None."""
+        session = self.storage.get_session(session_id)
+        self._input_audio(session)
 
         # 0. Idempotencia: una sesión ya separada no se vuelve a procesar
         if session.status == SessionStatus.READY and self.storage.has_complete_stems(session_id):
@@ -72,9 +160,17 @@ class AudioService:
                 f"{existing_session.session_id} (caché SHA-256)"
             )
             return existing_session
+        return None
 
-        # 2. Marcar estado como PROCESSING e iniciar separación
+    def _run_separation(self, session_id: str) -> SessionResponse:
+        """Separa la sesión con Demucs (o el modo simulado) y publica sus 4 stems."""
+        session = self.storage.get_session(session_id)
+        session_dir = self.storage.storage_dir / session_id
+
+        # 2. Marcar estado como PROCESSING e iniciar separación. El contador de intentos permite,
+        # al arrancar, no reencolar indefinidamente una canción que tumba el proceso
         self.storage.update_session(session_id, status=SessionStatus.PROCESSING)
+        self.storage.repository.increment_attempts(session_id)
         logger.info(
             f"Iniciando separación para {session_id} "
             f"(Modelo: {settings.demucs_model} | Mock: {settings.mock_demucs})"
@@ -85,6 +181,10 @@ class AudioService:
         stems_dir = session_dir / "stems"
         tmp_dir = session_dir / "stems.tmp"
         try:
+            # Dentro del try: si el original desapareció mientras esperaba en la cola, la sesión
+            # debe quedar en ERROR, no atascada en PROCESSING
+            input_audio = self._input_audio(session)
+            self._raise_if_cancelled(session_id)
             shutil.rmtree(tmp_dir, ignore_errors=True)  # restos de un intento anterior
             tmp_dir.mkdir(parents=True)
             duration_seconds: Optional[float] = None
@@ -92,6 +192,9 @@ class AudioService:
                 self._run_mock_separation(session_id, tmp_dir)
             else:
                 duration_seconds = self._run_demucs_engine(session_id, input_audio, tmp_dir)
+            # Último punto de control: una cancelación pedida durante la codificación MP3 (donde
+            # Demucs ya no llama al callback) también se respeta, antes de publicar nada
+            self._raise_if_cancelled(session_id)
             self._publish_stems(tmp_dir, stems_dir)
 
             updated_session = self.storage.update_session(
@@ -102,6 +205,13 @@ class AudioService:
             )
             logger.info(f"Separación completada exitosamente para la sesión {session_id}")
             return updated_session
+        except SeparationCancelled:
+            # No es un error: la sesión vuelve a "pending", lista para separarse otra vez.
+            # stems.tmp/ se borra ANTES de anunciar "pending": quien vea ese estado y reintente no
+            # encuentra restos. stems/ (si existía de antes) no se tocó
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            logger.info(f"Separación de {session_id} cancelada por el usuario")
+            return self.storage.update_session(session_id, status=SessionStatus.PENDING)
         except Exception as exc:
             error_msg = f"Falla durante la separación: {str(exc)}"
             logger.error(error_msg)
@@ -138,9 +248,13 @@ class AudioService:
         shutil.rmtree(old_dir, ignore_errors=True)
 
     def _run_mock_separation(self, session_id: str, stems_dir: Path) -> None:
-        """Genera stems de prueba para validación rápida del flujo, con progreso simulado en 4 pasos."""
+        """Genera stems de prueba para validación rápida del flujo, con progreso simulado en 4 pasos.
+
+        Cada paso es un punto de control, como el callback de Demucs entre segmentos.
+        """
         for step in range(1, 5):
             time.sleep(0.0125)
+            self._raise_if_cancelled(session_id)
             progress_registry.set(session_id, SEPARATING_SHARE * step / 4, Phase.SEPARATING)
         dummy_mp3 = b"ID3\x04\x00\x00\x00\x00\x00\x00Pista Libre Stem Mock"
         for done, stem_name in enumerate(self.EXPECTED_STEMS, start=1):
@@ -249,6 +363,34 @@ class AudioService:
                         if k == 2 * s:
                             dec.conv_tr = _FastConvTranspose1d(conv_tr)
 
+    # Capas de primer nivel de los modelos Demucs (HDemucs/HTDemucs) en las que se mira la cancelación
+    _CANCEL_HOOK_LAYERS: tuple[str, ...] = ("encoder", "decoder", "tencoder", "tdecoder")
+
+    @staticmethod
+    def _install_cancel_hooks(bag_or_model: Any) -> int:
+        """Añade un punto de control de cancelación antes de cada capa del codificador/decodificador.
+
+        Demucs solo llama a su callback al empezar y al terminar cada segmento (24 s de audio, ≈ 20 s
+        de CPU aquí): cancelar podía tardar un segmento entero. Un forward pre-hook de PyTorch
+        (nn.Module.register_forward_pre_hook) se ejecuta antes de cada capa, así que la comprobación
+        ocurre decenas de veces por segmento. La excepción sale del forward igual que si la lanzara
+        el callback, y demucs.apply la propaga del mismo modo (captura BaseException).
+        Retorna cuántas capas quedaron vigiladas.
+        """
+
+        def check_cancelled(_module: Any, _inputs: Any) -> None:
+            check = AudioService._active_cancel_check
+            if check is not None:
+                check()
+
+        hooked = 0
+        for sub in getattr(bag_or_model, "models", [bag_or_model]):
+            for layer_list in AudioService._CANCEL_HOOK_LAYERS:
+                for layer in getattr(sub, layer_list, None) or ():
+                    layer.register_forward_pre_hook(check_cancelled)
+                    hooked += 1
+        return hooked
+
     @classmethod
     def is_model_loaded(cls) -> bool:
         """True si el modelo configurado ya está cargado en memoria (la próxima separación no lo carga)."""
@@ -268,9 +410,16 @@ class AudioService:
             separator = cls._get_separator()
             t1 = time.perf_counter()
             # La primera inferencia de PyTorch reserva memoria y elige kernels: se paga aquí, con silencio
-            silence = torch.zeros((separator.audio_channels, separator.samplerate), dtype=torch.float32)
-            with cls._inference_lock:  # sin callback de ninguna sesión activo durante el calentamiento
+            # Si una separación ya ocupa el modelo (p. ej. reencolada al arrancar), ella misma lo calienta:
+            # esperar a que termine solo retrasaría una pasada de silencio que ya no aporta nada
+            if not cls._inference_lock.acquire(blocking=False):
+                logger.info(f"Modelo {settings.demucs_model} precargado en {t1 - t0:.2f}s (calentamiento omitido: ya hay una separación en curso)")
+                return
+            try:  # con el lock: ningún callback de sesión activo durante el calentamiento
+                silence = torch.zeros((separator.audio_channels, separator.samplerate), dtype=torch.float32)
                 separator.separate_tensor(silence)
+            finally:
+                cls._inference_lock.release()
             t2 = time.perf_counter()
             logger.info(
                 f"Modelo {settings.demucs_model} precargado: carga {t1 - t0:.2f}s | calentamiento {t2 - t1:.2f}s"
@@ -339,6 +488,8 @@ class AudioService:
                     huggingface_hub.constants.HF_HUB_OFFLINE = prev_offline
 
                 cls._optimize_loaded_model(separator.model)
+                hooked = cls._install_cancel_hooks(separator.model)
+                logger.info(f"Cancelación vigilada en {hooked} capas del modelo {model_name}")
                 cls._separator_cache[model_name] = separator
             else:
                 separator.update_parameter(
@@ -377,6 +528,7 @@ class AudioService:
             segment_samples = self._segment_samples(separator)
 
             def on_demucs_event(info: dict) -> None:
+                self._raise_if_cancelled(session_id)  # Demucs lo llama al empezar y al terminar cada segmento
                 fraction = demucs_fraction(info, settings.demucs_shifts, segment_samples)
                 progress_registry.set(session_id, SEPARATING_SHARE * fraction, Phase.SEPARATING)
 
@@ -384,11 +536,13 @@ class AudioService:
             with self._inference_lock:
                 progress_registry.set(session_id, 0.0, Phase.SEPARATING)
                 separator.update_parameter(callback=on_demucs_event)
+                AudioService._active_cancel_check = lambda: self._raise_if_cancelled(session_id)
                 try:
                     with torch.inference_mode():
                         _, sources = separator.separate_audio_file(input_file)
                 finally:
                     separator.update_parameter(callback=None)
+                    AudioService._active_cancel_check = None
         except Exception as exc:
             raise AudioProcessingError(
                 f"Demucs falló al procesar el audio '{input_file.name}': {str(exc)}"

@@ -293,7 +293,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     app.dependency_overrides.clear()
 
 
-def test_end_to_end_upload_separate_and_download_flow(client: TestClient) -> None:
+def test_end_to_end_upload_separate_and_download_flow(client: TestClient, separate_and_wait) -> None:
     # 1. Salud del sistema
     health_res = client.get("/health")
     assert health_res.status_code == 200
@@ -309,10 +309,9 @@ def test_end_to_end_upload_separate_and_download_flow(client: TestClient) -> Non
     session_id = session_data["session_id"]
     assert session_data["status"] == "pending"
 
-    # 3. Separación de pistas
-    sep_res = client.post(f"/api/sessions/{session_id}/separate")
-    assert sep_res.status_code == 200
-    sep_data = sep_res.json()
+    # 3. Separación de pistas: se encola (202) y se consulta el estado hasta que termina
+    sep_code, sep_data = separate_and_wait(client, session_id)
+    assert sep_code == 202
     assert sep_data["status"] == "ready"
     assert sep_data["stems"]["vocals"] == f"/storage/{session_id}/stems/vocals.mp3"
 
