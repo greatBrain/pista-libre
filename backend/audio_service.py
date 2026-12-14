@@ -13,7 +13,7 @@ Responsabilidad:
   de una vez en stems/ solo cuando están completos (escritura atómica).
 - Ofrecer un modo simulado (mock) para pruebas automatizadas y desarrollo veloz.
 """
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 import shutil
 import threading
@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from backend.config import settings
+from backend.progress import SEPARATING_SHARE, Phase, demucs_fraction, progress_registry
 from backend.schemas import SessionResponse, SessionStatus, StemsInfo
 from backend.storage_manager import StorageError, StorageManager
 
@@ -39,6 +40,10 @@ class AudioService:
     EXPECTED_STEMS: tuple[str, ...] = ("vocals", "drums", "bass", "other")
     _separator_cache: dict[str, Any] = {}
     _separator_lock = threading.Lock()
+    # El Separator es único y su callback de progreso es estado compartido: registrar el callback,
+    # inferir y retirarlo debe ser exclusivo, o el progreso de una canción acabaría en otra.
+    # (El paso 06 sustituye esta exclusión por una cola de un solo worker.)
+    _inference_lock = threading.Lock()
 
     def __init__(self, storage_manager: StorageManager) -> None:
         self.storage = storage_manager
@@ -84,9 +89,9 @@ class AudioService:
             tmp_dir.mkdir(parents=True)
             duration_seconds: Optional[float] = None
             if settings.mock_demucs:
-                self._run_mock_separation(tmp_dir)
+                self._run_mock_separation(session_id, tmp_dir)
             else:
-                duration_seconds = self._run_demucs_engine(input_audio, tmp_dir)
+                duration_seconds = self._run_demucs_engine(session_id, input_audio, tmp_dir)
             self._publish_stems(tmp_dir, stems_dir)
 
             updated_session = self.storage.update_session(
@@ -109,6 +114,8 @@ class AudioService:
         finally:
             # Tras publicar, stems.tmp/ ya no existe; si algo falló, se descarta lo escrito a medias
             shutil.rmtree(tmp_dir, ignore_errors=True)
+            # Terminada (bien o mal), el estado lo da la sesión: el progreso en memoria ya no aplica
+            progress_registry.clear(session_id)
 
     def _publish_stems(self, tmp_dir: Path, stems_dir: Path) -> None:
         """Sustituye stems/ por stems.tmp/ de una vez, solo si las 4 pistas existen y no están vacías.
@@ -130,12 +137,20 @@ class AudioService:
         tmp_dir.replace(stems_dir)
         shutil.rmtree(old_dir, ignore_errors=True)
 
-    def _run_mock_separation(self, stems_dir: Path) -> None:
-        """Genera stems de prueba para validación rápida del flujo."""
-        time.sleep(0.05)
+    def _run_mock_separation(self, session_id: str, stems_dir: Path) -> None:
+        """Genera stems de prueba para validación rápida del flujo, con progreso simulado en 4 pasos."""
+        for step in range(1, 5):
+            time.sleep(0.0125)
+            progress_registry.set(session_id, SEPARATING_SHARE * step / 4, Phase.SEPARATING)
         dummy_mp3 = b"ID3\x04\x00\x00\x00\x00\x00\x00Pista Libre Stem Mock"
-        for stem_name in self.EXPECTED_STEMS:
+        for done, stem_name in enumerate(self.EXPECTED_STEMS, start=1):
             (stems_dir / f"{stem_name}.mp3").write_bytes(dummy_mp3)
+            self._report_encoding(session_id, done)
+
+    def _report_encoding(self, session_id: str, stems_done: int) -> None:
+        """Avance durante la codificación MP3: el tramo final, tras la inferencia."""
+        share = SEPARATING_SHARE + (1.0 - SEPARATING_SHARE) * stems_done / len(self.EXPECTED_STEMS)
+        progress_registry.set(session_id, share, Phase.ENCODING)
 
     @staticmethod
     def _optimize_loaded_model(bag_or_model: Any) -> None:
@@ -254,13 +269,32 @@ class AudioService:
             t1 = time.perf_counter()
             # La primera inferencia de PyTorch reserva memoria y elige kernels: se paga aquí, con silencio
             silence = torch.zeros((separator.audio_channels, separator.samplerate), dtype=torch.float32)
-            separator.separate_tensor(silence)
+            with cls._inference_lock:  # sin callback de ninguna sesión activo durante el calentamiento
+                separator.separate_tensor(silence)
             t2 = time.perf_counter()
             logger.info(
                 f"Modelo {settings.demucs_model} precargado: carga {t1 - t0:.2f}s | calentamiento {t2 - t1:.2f}s"
             )
         except Exception:
             logger.exception(f"No se pudo precargar el modelo {settings.demucs_model}; se cargará al separar.")
+
+    @staticmethod
+    def _effective_segment() -> Optional[int]:
+        """Segmento (s) que se pasa a Demucs; None = el de cada modelo."""
+        return settings.demucs_segment if settings.demucs_model == "hdemucs_mmi" else None
+
+    @classmethod
+    def _segment_samples(cls, separator: Any) -> int:
+        """Longitud en muestras de cada segmento que procesa Demucs (para el evento "end" del callback).
+
+        Mismo criterio que demucs.apply.apply_model: el segment pasado al Separator o, si es None, el
+        del modelo. Los modelos preentrenados en bolsa comparten segment; si difirieran, se toma el menor.
+        """
+        segment = cls._effective_segment()
+        if segment is None:
+            sub_models = getattr(separator.model, "models", [separator.model])
+            segment = min(float(m.segment) for m in sub_models)
+        return int(separator.samplerate * segment)
 
     @classmethod
     def _get_separator(cls) -> Any:
@@ -274,7 +308,7 @@ class AudioService:
             torch.set_flush_denormal(True)
             torch.set_num_threads(settings.demucs_torch_threads)
             model_name = settings.demucs_model
-            effective_segment = settings.demucs_segment if model_name == "hdemucs_mmi" else None
+            effective_segment = cls._effective_segment()
             separator: Optional[Any] = cls._separator_cache.get(model_name)
 
             if separator is None:
@@ -329,8 +363,9 @@ class AudioService:
         peak = max(float(sources[name].abs().max()) for name in stem_names)
         return 1.0 / max(1.01 * peak, 1.0)
 
-    def _run_demucs_engine(self, input_file: Path, stems_dir: Path) -> float:
+    def _run_demucs_engine(self, session_id: str, input_file: Path, stems_dir: Path) -> float:
         """Ejecuta la separación neuronal en memoria y codifica los 4 stems MP3 en paralelo.
+        Publica el avance en progress_registry (inferencia 0–90 %, codificación 90–100 %).
         Retorna la duración real del audio en segundos.
         """
         import torch
@@ -339,8 +374,21 @@ class AudioService:
         t0 = time.perf_counter()
         try:
             separator = self._get_separator()
-            with torch.inference_mode():
-                _, sources = separator.separate_audio_file(input_file)
+            segment_samples = self._segment_samples(separator)
+
+            def on_demucs_event(info: dict) -> None:
+                fraction = demucs_fraction(info, settings.demucs_shifts, segment_samples)
+                progress_registry.set(session_id, SEPARATING_SHARE * fraction, Phase.SEPARATING)
+
+            progress_registry.set(session_id, 0.0, Phase.QUEUED)
+            with self._inference_lock:
+                progress_registry.set(session_id, 0.0, Phase.SEPARATING)
+                separator.update_parameter(callback=on_demucs_event)
+                try:
+                    with torch.inference_mode():
+                        _, sources = separator.separate_audio_file(input_file)
+                finally:
+                    separator.update_parameter(callback=None)
         except Exception as exc:
             raise AudioProcessingError(
                 f"Demucs falló al procesar el audio '{input_file.name}': {str(exc)}"
@@ -373,10 +421,12 @@ class AudioService:
             return out_path
 
         # Codificación MP3 concurrente de las 4 pistas (lameenc libera el GIL en C)
+        self._report_encoding(session_id, 0)
         with ThreadPoolExecutor(max_workers=4) as pool:
             futures = [pool.submit(_encode_single_stem, name) for name in self.EXPECTED_STEMS]
-            for future in futures:
+            for done, future in enumerate(as_completed(futures), start=1):
                 future.result()
+                self._report_encoding(session_id, done)
 
         elapsed = time.perf_counter() - t0
         logger.info(f"Motor Demucs ({settings.demucs_model}) completó '{input_file.name}' en {elapsed:.2f}s")

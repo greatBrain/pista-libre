@@ -134,6 +134,9 @@ def test_audio_service_real_demucs_engine_orchestration(
     class FakeSeparator:
         samplerate = 44100
 
+        def update_parameter(self, **kwargs) -> None:
+            pass  # el motor registra/retira aquí el callback de progreso
+
         def separate_audio_file(self, input_file: Path):
             dummy_wav = torch.zeros((2, 4410), dtype=torch.float32)
             return dummy_wav, {
@@ -198,6 +201,9 @@ def test_audio_service_marks_session_error_on_engine_failure(
     class FailingSeparator:
         samplerate = 44100
 
+        def update_parameter(self, **kwargs) -> None:
+            pass  # el motor registra/retira aquí el callback de progreso
+
         def separate_audio_file(self, input_file: Path):
             raise RuntimeError("CUDA out of memory")
 
@@ -228,6 +234,9 @@ def test_encoding_failure_on_third_stem_leaves_no_stems(
 
     class FakeSeparator:
         samplerate = 44100
+
+        def update_parameter(self, **kwargs) -> None:
+            pass  # el motor registra/retira aquí el callback de progreso
 
         def separate_audio_file(self, input_file: Path):
             wav = torch.zeros((2, 4410), dtype=torch.float32)

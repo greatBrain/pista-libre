@@ -107,10 +107,20 @@
         },
         sessionId: null,
         _progressTimer: null,
+        _pollTimer: null,
+        _pollInFlight: false,
         _baseTitle: document.title,
 
-        // Avanza el progreso suavemente hacia 'ceiling' sin alcanzarlo, para que el usuario
-        // vea movimiento mientras el servidor trabaja (el backend no reporta progreso real).
+        // Tramo de la barra que ocupa la separación (la subida usa 5–35 %)
+        SEPARATION_START: 35,
+        phaseLabels: {
+            queued: 'En cola: esperando a que termine otra separación...',
+            separating: 'Separando voz, batería, bajo y otros instrumentos...',
+            encoding: 'Guardando las pistas en MP3...',
+        },
+
+        // Animación de respaldo: avanza suavemente hacia 'ceiling' sin alcanzarlo mientras no haya
+        // progreso real del servidor (subida del archivo, o audio duplicado que no se separa).
         creepProgress(ceiling) {
             this.stopProgressTimer();
             this._progressTimer = setInterval(() => {
@@ -127,6 +137,37 @@
                 this._progressTimer = null;
             }
         },
+        // Progreso real: consulta GET /api/sessions/{id} cada 1 s mientras POST /separate sigue en curso
+        startProgressPolling() {
+            this.stopProgressPolling();
+            this._pollTimer = setInterval(() => this.pollProgressOnce(), 1000);
+        },
+        stopProgressPolling() {
+            if (this._pollTimer) {
+                clearInterval(this._pollTimer);
+                this._pollTimer = null;
+            }
+        },
+        async pollProgressOnce() {
+            if (this._pollInFlight || !this.sessionId) return;
+            this._pollInFlight = true;
+            try {
+                const res = await fetch(`/api/sessions/${this.sessionId}`);
+                if (!res.ok || !this._pollTimer) return;
+                const data = await res.json();
+                if (typeof data.progress !== 'number') return;  // sin dato: sigue la animación de respaldo
+                this.stopProgressTimer();
+                const span = 100 - this.SEPARATION_START;
+                // Nunca hacia atrás: la animación previa pudo dejar la barra algo por delante
+                this.processingProgress = Math.max(this.processingProgress, this.SEPARATION_START + span * data.progress);
+                this.processingStep = this.phaseLabels[data.phase] || this.processingStep;
+                this.syncTabTitle();
+            } catch (_) {
+                // Un fallo puntual de red no interrumpe la separación; se reintenta en el próximo tick
+            } finally {
+                this._pollInFlight = false;
+            }
+        },
         // Muestra el porcentaje también en la pestaña del navegador
         syncTabTitle() {
             document.title = this.isProcessing
@@ -135,6 +176,7 @@
         },
         finishProcessing() {
             this.stopProgressTimer();
+            this.stopProgressPolling();
             this.isProcessing = false;
             this.syncTabTitle();
         },
@@ -164,9 +206,10 @@
                 const session = await response.json();
                 this.sessionId = session.session_id;
 
-                this.processingProgress = Math.max(this.processingProgress, 35);
-                this.processingStep = 'Separando voz, batería, bajo y otros instrumentos...';
+                this.processingProgress = Math.max(this.processingProgress, this.SEPARATION_START);
+                this.processingStep = this.phaseLabels.separating;
                 this.creepProgress(95);
+                this.startProgressPolling();
 
                 const sepResponse = await fetch(`/api/sessions/${this.sessionId}/separate`, {
                     method: 'POST'
@@ -180,9 +223,11 @@
                 const separated = await sepResponse.json();
                 this.sessionId = separated.session_id;
 
+                this.stopProgressPolling();
                 this.processingProgress = 100;
                 this.processingStep = '¡Separación completada con éxito!';
                 this.stopProgressTimer();
+                this.syncTabTitle();  // la pestaña también muestra el 100 % durante la pausa
                 // Breve pausa para que el usuario vea la barra completa antes del modal
                 await new Promise(r => setTimeout(r, 450));
                 this.finishProcessing();

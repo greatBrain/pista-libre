@@ -5,6 +5,8 @@ from enum import Enum
 from typing import Optional
 from pydantic import BaseModel, Field
 
+from backend.progress import Phase
+
 
 class HealthResponse(BaseModel):
     status: str = Field(..., examples=["ok"])
@@ -45,4 +47,7 @@ class SessionResponse(BaseModel):
     stems: StemsInfo = Field(default_factory=StemsInfo)
     error_message: Optional[str] = None
     duration_seconds: Optional[float] = None
+    # Solo mientras la separación está en curso (GET /api/sessions/{id}); no se persisten
+    progress: Optional[float] = Field(default=None, ge=0.0, le=1.0, examples=[0.42])
+    phase: Optional[Phase] = None
 

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFil
 
 from backend.api.deps import get_audio_service, get_storage_manager
 from backend.audio_service import AudioProcessingError, AudioService
-
+from backend.progress import progress_registry
 from backend.schemas import SessionResponse
 from backend.storage_manager import (
     StorageManager,
@@ -65,14 +65,23 @@ async def get_session_status(
     session_id: str,
     storage: StorageManager = Depends(get_storage_manager),
 ) -> SessionResponse:
-    """Retorna los metadatos y estado de procesamiento de una sesión registrada."""
+    """Retorna los metadatos y estado de una sesión; durante la separación incluye progress y phase.
+
+    Es async y no bloquea: puede responder mientras POST /separate sigue en curso en el threadpool.
+    """
     try:
-        return storage.get_session(session_id)
+        session = storage.get_session(session_id)
     except SessionNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         )
+
+    current = progress_registry.get(session_id)
+    if current is None:
+        return session
+    return session.model_copy(update={"progress": round(current.fraction, 4), "phase": current.phase})
+
 
 @router.delete(
     "/{session_id}",
