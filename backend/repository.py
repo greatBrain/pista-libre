@@ -44,6 +44,8 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
     # v3: veces que el worker empezó a separar la sesión desde que el usuario lo pidió; permite
     # no reencolar al arrancar una canción que ya interrumpió el proceso varias veces
     ("ALTER TABLE sessions ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",),
+    # v4: código estable del error (backend/errors.py), junto a su mensaje para el usuario
+    ("ALTER TABLE sessions ADD COLUMN error_code TEXT",),
 )
 
 
@@ -160,16 +162,23 @@ class SessionRepository:
         stems: Optional[StemsInfo] = None,
         error_message: Optional[str] = None,
         duration_seconds: Optional[float] = None,
+        error_code: Optional[str] = None,
     ) -> Optional[SessionResponse]:
-        """Actualiza el estado, rutas de stems, mensaje de error o duración de una sesión.
-        Los campos opcionales en None conservan su valor actual.
+        """Actualiza el estado, rutas de stems, error o duración de una sesión.
+        Los campos opcionales en None conservan su valor actual. El error (mensaje y código) solo
+        existe en estado ERROR: al pasar a cualquier otro estado se borra, para que una sesión
+        reintentada, cancelada o ya lista no arrastre el error de un intento anterior.
         """
         current = self.get(session_id)
         if current is None:
             return None
 
         new_stems = stems if stems is not None else current.stems
-        new_error = error_message if error_message is not None else current.error_message
+        if status == SessionStatus.ERROR:
+            new_error = error_message if error_message is not None else current.error_message
+            new_code = error_code if error_code is not None else current.error_code
+        else:
+            new_error = new_code = None
         new_duration = duration_seconds if duration_seconds is not None else current.duration_seconds
 
         with self._connect() as conn:
@@ -182,6 +191,7 @@ class SessionRepository:
                     bass_url = ?,
                     other_url = ?,
                     error_message = ?,
+                    error_code = ?,
                     duration_seconds = ?,
                     updated_at = ?
                 WHERE session_id = ?
@@ -193,6 +203,7 @@ class SessionRepository:
                     new_stems.bass,
                     new_stems.other,
                     new_error,
+                    new_code,
                     new_duration,
                     time.time(),
                     session_id,
@@ -247,6 +258,7 @@ class SessionRepository:
                 other=row["other_url"],
             ),
             error_message=row["error_message"],
+            error_code=row["error_code"],
             duration_seconds=row["duration_seconds"],
         )
 

@@ -131,20 +131,32 @@
     {% include "components/instrument_selector.html" %}
   </section>
 
-  <!-- Aviso de error de validación o de la separación -->
+  <!-- Aviso de error de validación o de la separación (paso 09): dice qué pasó y ofrece la acción que
+       lo resuelve: «Reintentar» (misma canción, sin volver a subirla) o «Elegir otro archivo» cuando
+       el mismo archivo volvería a fallar -->
   <div x-show="errorMessage" x-cloak role="alert"
-      class="w-full rounded-xl bg-rose-500/10 ring-1 ring-inset ring-rose-500/25 pl-4 pr-2 py-2.5 flex items-center justify-between gap-3 text-sm text-rose-800 dark:text-rose-200">
-      <div class="flex items-center gap-2.5 min-w-0">
+      class="w-full rounded-xl bg-rose-500/10 ring-1 ring-inset ring-rose-500/25 pl-4 pr-2 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-rose-800 dark:text-rose-200">
+      <div class="flex items-center gap-2.5 min-w-[12rem] flex-1 py-0.5">
           <svg class="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
           </svg>
           <span x-text="errorMessage" class="font-medium"></span>
       </div>
-      <button type="button" @click="errorMessage = ''" aria-label="Cerrar aviso"
-          class="w-8 h-8 shrink-0 rounded-lg grid place-items-center text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 transition-colors cursor-pointer">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-      </button>
+      <div class="flex items-center gap-1 shrink-0 ml-auto">
+          <button type="button" x-show="errorAction === 'retry'" @click="retrySeparation()"
+              class="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition-colors cursor-pointer">
+              Reintentar
+          </button>
+          <button type="button" x-show="errorAction === 'pick'" @click="pickAnotherFile()"
+              class="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition-colors cursor-pointer">
+              Elegir otro archivo
+          </button>
+          <button type="button" @click="clearError()" aria-label="Cerrar aviso"
+              class="w-8 h-8 shrink-0 rounded-lg grid place-items-center text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 transition-colors cursor-pointer">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+          </button>
+      </div>
   </div>
 </div>

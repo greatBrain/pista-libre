@@ -84,7 +84,10 @@ def test_corrupt_file_with_valid_header_is_rejected(client: TestClient, storage:
     corrupt = b"RIFF" + struct.pack("<I", 9999) + b"WAVE" + b"basura sin formato " * 50
     res = _upload(client, "roto.wav", corrupt)
     assert res.status_code == 400
-    assert "no se puede leer el audio" in res.json()["detail"].lower()
+    assert res.json() == {
+        "detail": "No pudimos leer este archivo. Prueba exportarlo como MP3 o WAV.",
+        "code": "unreadable_audio",
+    }
     _assert_nothing_left(storage)
 
 
@@ -185,7 +188,7 @@ def test_low_disk_space_returns_507_before_saving_anything(
     monkeypatch.setattr("backend.storage_manager.shutil.disk_usage", almost_full)
     res = _upload(client, "sin_sitio.mp3", b"ID3\x04\x00\x00\x00\x00\x00\x00datos", "audio/mpeg")
     assert res.status_code == 507
-    assert "espacio libre" in res.json()["detail"]
+    assert res.json() == {"detail": "No queda espacio en disco. Borra proyectos antiguos.", "code": "disk_full"}
     _assert_nothing_left(storage)
 
 

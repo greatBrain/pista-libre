@@ -161,6 +161,10 @@ def test_home_lists_more_than_ten_ready_projects(client: TestClient, separate_an
     for session_id in session_ids:
         assert f"/practice?session={session_id}" in html
 
+    sidebar = _projects_sidebar(html)
+    assert "12 canciones" in sidebar
+    assert re.search(r'<input type="search"[^>]*aria-label="Buscar en mis proyectos"', sidebar)
+
 
 def _song_config(html: str) -> dict:
     match = re.search(
@@ -201,6 +205,16 @@ def test_practice_room_shows_projects_sidebar_and_marks_open_session(client: Tes
     assert sidebar.count('aria-current="page"') == 1
     active_link = sidebar.split('aria-current="page"')[0].rsplit("<a ", 1)[1]
     assert f"/practice?session={first_id}" in active_link
+
+    # Cabecera fija (el título no es un botón plegable): buscador siempre presente, encima del título,
+    # recuento y, en la sala, acceso a separar otra canción.
+    assert ">Mis proyectos</h2>" in sidebar and not re.search(r"<button[^>]*>\s*<h2", sidebar)
+    assert "2 canciones" in sidebar
+    toggle = re.search(r'<button[^>]*aria-controls="projects-search"[^>]*>', sidebar).group(0)
+    assert not re.search(r"\sdisabled[\s>]", toggle)  # con proyectos se puede buscar, aunque sean pocos
+    assert sidebar.index('id="projects-search"') < sidebar.index("<h2")
+    assert re.search(r'<a href="/"[^>]*aria-label="Separar una canción"', sidebar)
+    assert 'aria-label="Separar una canción"' not in _projects_sidebar(client.get("/").text)  # en Inicio sobra
 
     # Inicio y sala vacía: mismo panel, sin sesión marcada
     for url in ("/", "/practice"):
@@ -359,7 +373,7 @@ def test_projects_sidebar_rows_and_delete_confirmation(client: TestClient, separ
 
     sidebar = _projects_sidebar(client.get(f"/practice?session={session_id}").text)
     assert "You Rock My World" in sidebar
-    assert re.search(r'aria-hidden="true"\s+class="[^"]*">YR</span>', sidebar)  # monograma de las dos primeras palabras
+    assert re.search(r'aria-hidden="true"\s+class="[^"]*">Y</span>', sidebar)  # monograma: la inicial de la canción
     assert "4 pistas" not in sidebar.split("<dialog")[0]  # en la fila es un dato constante: no informa
     assert 'aria-label="Eliminar proyecto You Rock My World"' in sidebar
     assert f'data-session-id="{session_id}"' in sidebar

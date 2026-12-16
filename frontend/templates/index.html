@@ -16,6 +16,13 @@
         selectedFile: null,
         isDragging: false,
         errorMessage: '',
+        // Aviso de error (paso 09): código estable del servidor y, si la canción ya está subida, la
+        // sesión que «Reintentar» vuelve a encolar sin pedir otra vez el archivo
+        errorCode: '',
+        retrySessionId: '',
+        retryFileName: '',
+        // Con estos códigos el mismo archivo volvería a fallar: la acción es elegir otro
+        fileProblemCodes: ['unreadable_audio', 'unsupported_format', 'too_long', 'too_large', 'invalid_file', 'out_of_memory'],
         allowedExtensions: ['.mp3', '.wav', '.flac', '.aac', '.m4a', '.ogg'],
         // Solo protección: el límite real es la duración, que el servidor comprueba con ffprobe
         maxFileSizeBytes: {{ upload_limits.max_bytes }},
@@ -49,12 +56,12 @@
             }
         },
         validateAndSetFile(file) {
-            this.errorMessage = '';
+            this.clearError();
             if (!file) return;
 
             // 1. Validación de tamaño (protección; la duración la valida el servidor)
             if (file.size > this.maxFileSizeBytes) {
-                this.errorMessage = 'El archivo supera el límite de {{ upload_limits.max_mb }} MB (' + this.formatBytes(file.size) + '). Elige uno más ligero.';
+                this.setError('El archivo supera el límite de {{ upload_limits.max_mb }} MB (' + this.formatBytes(file.size) + '). Elige uno más ligero.', 'too_large');
                 this.clearFileInput();
                 return;
             }
@@ -62,13 +69,13 @@
             // 2. Validación de extensión permitida
             const nameParts = file.name.split('.');
             if (nameParts.length < 2) {
-                this.errorMessage = 'El archivo no tiene una extensión de audio reconocible.';
+                this.setError('El archivo no tiene una extensión de audio reconocible.', 'unsupported_format');
                 this.clearFileInput();
                 return;
             }
             const ext = '.' + nameParts.pop().toLowerCase();
             if (!this.allowedExtensions.includes(ext)) {
-                this.errorMessage = 'Formato ' + ext.toUpperCase() + ' no soportado. Usa MP3, WAV, FLAC, AAC, M4A u OGG.';
+                this.setError('Formato ' + ext.toUpperCase() + ' no soportado. Usa MP3, WAV, FLAC, AAC, M4A u OGG.', 'unsupported_format');
                 this.clearFileInput();
                 return;
             }
@@ -94,8 +101,44 @@
         },
         removeFile() {
             this.selectedFile = null;
-            this.errorMessage = '';
+            this.clearError();
             this.clearFileInput();
+        },
+        setError(message, code = '', retrySessionId = '') {
+            this.errorMessage = message;
+            this.errorCode = code;
+            this.retrySessionId = retrySessionId;
+        },
+        clearError() {
+            this.setError('');
+        },
+        // Error con el código del servidor y, si se puede reintentar, la sesión afectada
+        apiError(message, code, sessionId = '') {
+            const err = new Error(message);
+            err.code = code || 'unknown';
+            err.sessionId = sessionId;
+            return err;
+        },
+        // Qué acción ofrece el aviso: 'retry', 'pick' (elegir otro archivo) o ninguna
+        get errorAction() {
+            if (!this.errorMessage || this.isProcessing) return '';
+            if (this.fileProblemCodes.includes(this.errorCode)) return 'pick';
+            return this.retrySessionId ? 'retry' : '';
+        },
+        // Vuelve a encolar la misma sesión: la canción sigue en el servidor, no se sube de nuevo
+        retrySeparation() {
+            const sessionId = this.retrySessionId;
+            if (!sessionId || this.isProcessing) return;
+            // Se conserva el archivo elegido (nombre y tamaño); tras una recarga solo queda el nombre
+            const name = this.retryFileName;
+            this.selectedFile = this.selectedFile
+                ? { ...this.selectedFile, sessionId: sessionId }
+                : { name: name, sizeFormatted: '', extension: (name.split('.').pop() || '').toUpperCase(), raw: null, sessionId: sessionId };
+            this.startSeparation();
+        },
+        pickAnotherFile() {
+            this.removeFile();
+            this.triggerBrowse();
         },
         clearFileInput() {
             if (this.$refs.fileInput) {
@@ -173,11 +216,11 @@
                 } catch (_) {
                     continue;  // fallo puntual de red: se reintenta en el próximo tick
                 }
-                if (res.status === 404) throw new Error('La sesión ya no existe. Vuelve a subir el archivo.');
+                if (res.status === 404) throw this.apiError('Este proyecto ya no existe. Vuelve a subir el archivo.', 'not_found');
                 if (!res.ok) continue;
                 const session = await res.json();
                 if (session.status === 'ready' || session.status === 'pending') return session;
-                if (session.status === 'error') throw new Error(session.error_message || 'No se pudieron separar las pistas.');
+                if (session.status === 'error') throw this.apiError(session.error_message || 'Algo salió mal al separar. Vuelve a intentarlo.', session.error_code, session.session_id);
                 this.applyServerProgress(session);
             }
         },
@@ -254,7 +297,14 @@
         failSeparation(err) {
             localStorage.removeItem(this.PENDING_KEY);
             this.finishProcessing();
-            this.errorMessage = err.message || 'Error al conectar con el servidor.';
+            this.retryFileName = this.selectedFile ? this.selectedFile.name : '';
+            if (err && err.code) {
+                this.setError(err.message, err.code, err.sessionId);
+            } else {
+                // fetch falló sin respuesta (TypeError en inglés): nunca se muestra ese texto. Si la
+                // canción ya se subió, se puede reintentar sin volver a enviarla
+                this.setError('No se pudo conectar con el servidor. Comprueba que Pista Libre sigue en marcha.', 'network', this.sessionId);
+            }
         },
         // Al cargar la página: si quedó una separación en curso (recarga o pestaña cerrada), se retoma
         async resumePendingSeparation() {
@@ -281,7 +331,8 @@
             }
             if (session.status === 'error') {
                 localStorage.removeItem(this.PENDING_KEY);
-                this.errorMessage = session.error_message || 'No se pudieron separar las pistas.';
+                this.retryFileName = session.original_filename;
+                this.setError(session.error_message || 'Algo salió mal al separar. Vuelve a intentarlo.', session.error_code || 'unknown', session.session_id);
                 return;
             }
             if (session.status !== 'queued' && session.status !== 'processing') {
@@ -294,7 +345,7 @@
             this.selectedFile = { name: session.original_filename, sizeFormatted: '', extension: ext.toUpperCase(), raw: null };
             this.sessionId = session.session_id;
             this.isProcessing = true;
-            this.errorMessage = '';
+            this.clearError();
             this.processingProgress = this.SEPARATION_START;
             this.processingStep = this.phaseLabels.separating;
             this.applyServerProgress(session);
@@ -315,7 +366,7 @@
             const uploadedId = this.selectedFile.sessionId;
             if (!this.selectedFile.raw && !uploadedId) return;
             this.isProcessing = true;
-            this.errorMessage = '';
+            this.clearError();
             this.processingProgress = 5;
             this.processingStep = 'Subiendo y comprobando el audio…';
             this.syncTabTitle();
@@ -325,6 +376,7 @@
                 if (uploadedId) {
                     this.sessionId = uploadedId;
                 } else {
+                    this.sessionId = '';  // hasta que el servidor dé la nueva: no reintentar una anterior
                     const formData = new FormData();
                     formData.append('file', this.selectedFile.raw);
 
@@ -334,8 +386,9 @@
                     });
 
                     if (!response.ok) {
-                        const errData = await response.json().catch(() => ({ detail: 'Error en el servidor' }));
-                        throw new Error(errData.detail || 'Error al validar el archivo');
+                        const errData = await response.json().catch(() => ({}));
+                        // Rechazada: el servidor ya descartó la sesión, no hay nada que reintentar
+                        throw this.apiError(errData.detail || 'No se pudo guardar la canción. Vuelve a intentarlo.', errData.code);
                     }
                     const session = await response.json();
                     this.sessionId = session.session_id;
@@ -350,8 +403,9 @@
                 });
 
                 if (!sepResponse.ok) {
-                    const errData = await sepResponse.json().catch(() => ({ detail: 'Error en la separación' }));
-                    throw new Error(errData.detail || 'No se pudieron separar las pistas');
+                    const errData = await sepResponse.json().catch(() => ({}));
+                    throw this.apiError(errData.detail || 'Algo salió mal al separar. Vuelve a intentarlo.', errData.code,
+                        errData.code === 'not_found' ? '' : this.sessionId);
                 }
                 const separated = await sepResponse.json();
                 if (sepResponse.status === 202) {

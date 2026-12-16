@@ -190,12 +190,13 @@ def test_original_missing_while_queued_ends_in_error_not_stuck(storage: StorageM
     storage.update_session(session_id, status=SessionStatus.QUEUED)
     (storage.storage_dir / session_id / "original.mp3").unlink()
 
-    with pytest.raises(Exception):
-        service.run_queued_separation(session_id)
+    # No lanza: el error queda registrado (log) y guardado en la sesión para el usuario
+    service.run_queued_separation(session_id)
 
     session = storage.get_session(session_id)
     assert session.status == SessionStatus.ERROR
-    assert "no existe en disco" in session.error_message
+    assert session.error_code == "unknown"
+    assert session_id not in session.error_message and "disco" not in session.error_message  # sin detalle interno
 
 
 def test_worker_skips_session_deleted_while_queued(storage: StorageManager) -> None:

@@ -7,11 +7,15 @@ Responsabilidad:
 - Cancelar una separación en espera o en curso.
 - Servir la forma de onda de las 4 pistas para la sala de ensayo.
 - Manejar códigos de estado HTTP semánticos (201, 202, 204, 400, 404, 409, 413, 503, 507).
+- Responder los errores con un mensaje para el usuario y un código estable (ApiError, paso 09):
+  el detalle técnico va al log, nunca a la respuesta.
 """
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Response, UploadFile, status
 
 from backend.api.deps import get_audio_service, get_storage_manager
+from backend.api.errors import ApiError
 from backend.config import settings
+from backend.errors import ErrorCode, humanize_error
 from backend.waveform import WaveformError, load_or_compute
 from backend.audio_service import AudioProcessingError, AudioService, NothingToCancelError
 from backend.progress import progress_registry
@@ -71,16 +75,27 @@ def _discard_rejected_session(storage: StorageManager, session_id: str) -> None:
         logger.exception("No se pudo borrar la sesión rechazada %s", session_id)
 
 
-def _upload_http_error(exc: StorageError) -> HTTPException:
+NOT_FOUND_MESSAGE = "Este proyecto ya no existe."
+
+
+def _not_found() -> ApiError:
+    return ApiError(status.HTTP_404_NOT_FOUND, "not_found", NOT_FOUND_MESSAGE)
+
+
+def _upload_http_error(exc: StorageError) -> ApiError:
+    """Los rechazos de validación ya traen un mensaje para el usuario; el resto se traduce."""
     if isinstance(exc, InsufficientStorageError):
-        return HTTPException(status_code=status.HTTP_507_INSUFFICIENT_STORAGE, detail=str(exc))
+        return ApiError(status.HTTP_507_INSUFFICIENT_STORAGE, exc.code, str(exc))
     if isinstance(exc, FileSizeExceededError):
-        return HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc))
+        return ApiError(status.HTTP_413_CONTENT_TOO_LARGE, exc.code, str(exc))
     if isinstance(exc, FileValidationError):
-        return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    return HTTPException(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        detail=f"Error interno en el almacenamiento: {str(exc)}",
+        return ApiError(status.HTTP_400_BAD_REQUEST, exc.code, str(exc))
+    logger.exception("No se pudo guardar la subida")
+    code, message = humanize_error(exc)
+    if code is ErrorCode.DISK_FULL:
+        return ApiError(status.HTTP_507_INSUFFICIENT_STORAGE, code.value, message)
+    return ApiError(
+        status.HTTP_500_INTERNAL_SERVER_ERROR, "upload_failed", "No se pudo guardar la canción. Vuelve a intentarlo."
     )
 
 
@@ -99,11 +114,8 @@ async def get_session_status(
     """
     try:
         session = storage.get_session(session_id)
-    except SessionNotFoundError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        )
+    except SessionNotFoundError:
+        raise _not_found()
 
     # Solo con la separación en marcha: al terminar, la sesión pasa a READY/ERROR un instante antes
     # de que se borre su progreso en memoria, y ese resto no debe filtrarse en la respuesta
@@ -130,22 +142,18 @@ def get_session_waveform(
     """
     try:
         storage.get_session(session_id)
-    except SessionNotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except SessionNotFoundError:
+        raise _not_found()
     if not storage.has_complete_stems(session_id):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="La sesión todavía no tiene sus 4 pistas",
-        )
+        raise ApiError(status.HTTP_409_CONFLICT, "stems_not_ready", "La sesión todavía no tiene sus 4 pistas")
     try:
         peaks = load_or_compute(
             storage.storage_dir / session_id / "stems", timeout=settings.waveform_timeout_seconds
         )
     except (WaveformError, OSError) as exc:
         logger.warning("Forma de onda no disponible para %s: %s", session_id, exc)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No se pudo calcular la forma de onda",
+        raise ApiError(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "waveform_unavailable", "No se pudo calcular la forma de onda"
         )
     return {"peaks": peaks}
 
@@ -162,15 +170,12 @@ def delete_session(
     """Borra definitivamente una sesión del disco y de SQLite."""
     try:
         storage.delete_session(session_id)
-    except SessionNotFoundError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        )
-    except StorageError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(exc),
+    except SessionNotFoundError:
+        raise _not_found()
+    except StorageError:
+        logger.exception("No se pudo eliminar la sesión %s", session_id)
+        raise ApiError(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, "delete_failed", "No se pudo eliminar el proyecto. Inténtalo de nuevo."
         )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -197,21 +202,12 @@ def separate_session_audio(
         if session.status in (SessionStatus.QUEUED, SessionStatus.PROCESSING):
             response.status_code = status.HTTP_202_ACCEPTED
         return session
-    except SessionNotFoundError as error:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(error),
-        )
-    except AudioProcessingError as error:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(error),
-        )
-    except StorageError as error:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(error),
-        )
+    except SessionNotFoundError:
+        raise _not_found()
+    except (AudioProcessingError, StorageError) as error:
+        logger.exception("No se pudo pedir la separación de %s", session_id)
+        code, message = humanize_error(error)
+        raise ApiError(status.HTTP_500_INTERNAL_SERVER_ERROR, code.value, message)
 
 
 @router.post(
@@ -236,7 +232,9 @@ def cancel_session_separation(
     """
     try:
         return audio_service.cancel_separation(session_id)
-    except SessionNotFoundError as error:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error))
-    except NothingToCancelError as error:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
+    except SessionNotFoundError:
+        raise _not_found()
+    except NothingToCancelError:
+        raise ApiError(
+            status.HTTP_409_CONFLICT, "nothing_to_cancel", "No hay ninguna separación en curso que cancelar."
+        )

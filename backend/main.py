@@ -26,6 +26,7 @@ from backend.config import settings
 from backend.schemas import HealthResponse
 from backend.api.routes.sessions import router as sessions_router
 from backend.api.deps import get_storage_manager
+from backend.api.errors import ApiError, api_error_handler
 from backend.api.upload_limit import UploadSizeLimitMiddleware
 from backend.audio_service import AudioService
 from backend.jobs import separation_queue
@@ -71,6 +72,8 @@ app = FastAPI(
 
 # Registro de Routers
 app.include_router(sessions_router, prefix="/api")
+# Errores de la API con código estable: {"detail": mensaje, "code": código} (paso 09)
+app.add_exception_handler(ApiError, api_error_handler)
 
 # 2. Configuración de CORS para desarrollo local
 app.add_middleware(
@@ -166,6 +169,11 @@ def _empty_song_info(title: str, duration: str) -> dict:
     }
 
 
+def _projects_panel_context(storage: StorageManager) -> dict:
+    """Lo que necesita el panel "Mis proyectos" en cualquier página que lo incluya."""
+    return {"user_sessions": storage.list_ready_sessions(), "storage_usage": storage.storage_usage()}
+
+
 @app.get("/", response_class=HTMLResponse, tags=["Frontend"])
 async def serve_home(
     request: Request,
@@ -175,10 +183,7 @@ async def serve_home(
     return templates.TemplateResponse(
         request=request,
         name="index.html",
-        context={
-            "active_tab": "home",
-            "user_sessions": storage.list_ready_sessions(),
-        },
+        context={"active_tab": "home", **_projects_panel_context(storage)},
     )
 
 
@@ -192,7 +197,7 @@ async def serve_projects_panel(
     return templates.TemplateResponse(
         request=request,
         name="components/demo_sessions.html",
-        context={"active_tab": "home", "user_sessions": storage.list_ready_sessions()},
+        context={"active_tab": "home", **_projects_panel_context(storage)},
     )
 
 
@@ -236,7 +241,7 @@ async def serve_practice(
             "active_tab": "practice",
             "song_info": song_info,
             # Panel lateral "Mis proyectos": cambiar de sesión sin volver al inicio
-            "user_sessions": storage.list_ready_sessions(),
+            **_projects_panel_context(storage),
             "active_session_id": None if song_info["id"] == "custom" else song_info["id"],
         },
     )

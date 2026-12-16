@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from backend.config import settings
+from backend.errors import humanize_error
 from backend.jobs import CancelOutcome, separation_queue
 from backend.progress import SEPARATING_SHARE, Phase, demucs_fraction, progress_registry
 from backend.schemas import SessionResponse, SessionStatus, StemsInfo
@@ -122,7 +123,11 @@ class AudioService:
             return
         if session.status == SessionStatus.READY and self.storage.has_complete_stems(session_id):
             return
-        self._run_separation(session_id)
+        try:
+            self._run_separation(session_id)
+        except AudioProcessingError:
+            # Ya registrado con su traza y guardado en la sesión: que el worker no lo repita
+            pass
 
     def separate_tracks(self, session_id: str) -> SessionResponse:
         """Separación síncrona completa: reutiliza la caché SHA-256 o separa en este mismo hilo."""
@@ -213,14 +218,17 @@ class AudioService:
             logger.info(f"Separación de {session_id} cancelada por el usuario")
             return self.storage.update_session(session_id, status=SessionStatus.PENDING)
         except Exception as exc:
-            error_msg = f"Falla durante la separación: {str(exc)}"
-            logger.error(error_msg)
+            # Al log, la traza completa; a la sesión (lo que verá el usuario), solo el mensaje
+            # traducido y su código (backend/errors.py)
+            code, message = humanize_error(exc)
+            logger.exception(f"La separación de {session_id} falló ({code.value})")
             self.storage.update_session(
                 session_id,
                 status=SessionStatus.ERROR,
-                error_message=error_msg,
+                error_message=message,
+                error_code=code.value,
             )
-            raise AudioProcessingError(error_msg) from exc
+            raise AudioProcessingError(message, code=code.value) from exc
         finally:
             # Tras publicar, stems.tmp/ ya no existe; si algo falló, se descarta lo escrito a medias
             shutil.rmtree(tmp_dir, ignore_errors=True)

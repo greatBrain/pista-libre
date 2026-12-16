@@ -10,6 +10,7 @@ Cobertura de riesgos (Regla 9 - Testing):
 3. Pruebas de endpoints críticos (API HTTP):
    - Garantiza el cumplimiento de los contratos HTTP (201, 200, 400, 404, 413, 500) y la integridad del paquete ZIP descargado.
 """
+import errno
 import io
 import zipfile
 from pathlib import Path
@@ -208,13 +209,14 @@ def test_audio_service_marks_session_error_on_engine_failure(
             raise RuntimeError("CUDA out of memory")
 
     with patch.object(AudioService, "_get_separator", return_value=FailingSeparator()):
-        with pytest.raises(AudioProcessingError, match="Demucs falló al procesar el audio"):
+        with pytest.raises(AudioProcessingError, match="demasiado larga para la memoria"):
             audio_service.separate_tracks(session.session_id)
 
+    # Lo que verá el usuario: mensaje traducido y código; el texto de PyTorch queda solo en el log
     persisted = storage.get_session(session.session_id)
     assert persisted.status == SessionStatus.ERROR
-    assert persisted.error_message is not None
-    assert "CUDA out of memory" in persisted.error_message
+    assert persisted.error_code == "out_of_memory"
+    assert "CUDA" not in persisted.error_message and "Demucs" not in persisted.error_message
 
 
 
@@ -247,18 +249,19 @@ def test_encoding_failure_on_third_stem_leaves_no_stems(
 
     def flaky_encode(wav, path, *args, **kwargs):
         if Path(path).stem == third_stem:
-            raise OSError("No queda espacio en el disco")
+            raise OSError(errno.ENOSPC, "No space left on device")
         return real_encode(wav, path, *args, **kwargs)
 
     monkeypatch.setattr(demucs.audio, "encode_mp3", flaky_encode)
     with patch.object(AudioService, "_get_separator", return_value=FakeSeparator()):
-        with pytest.raises(AudioProcessingError, match="No queda espacio"):
+        with pytest.raises(AudioProcessingError, match="No queda espacio en disco"):
             audio_service.separate_tracks(session.session_id)
 
     session_dir = tmp_path / session.session_id
     assert not (session_dir / "stems").exists()
     assert not (session_dir / "stems.tmp").exists()
     assert storage.get_session(session.session_id).status == SessionStatus.ERROR
+    assert storage.get_session(session.session_id).error_code == "disk_full"
     assert not storage.has_complete_stems(session.session_id)
 
 

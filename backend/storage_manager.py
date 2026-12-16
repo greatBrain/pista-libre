@@ -21,6 +21,7 @@ from typing import Optional
 from fastapi import UploadFile
 
 from backend.config import settings
+from backend.errors import MESSAGES, ErrorCode
 from backend.repository import SessionRepository
 from backend.schemas import SessionResponse, SessionStatus, StemsInfo
 
@@ -70,28 +71,37 @@ def _resolve_default_db_path() -> Path:
 # ============================================================================
 
 class StorageError(Exception):
-    """Excepción base para errores del gestor de almacenamiento."""
-    pass
+    """Excepción base para errores del gestor de almacenamiento.
+
+    `code` es el código estable que la API devuelve junto al mensaje (paso 09); cada subclase
+    tiene el suyo y una instancia puede concretarlo (p. ej. FileValidationError "too_long").
+    """
+    code: str = "storage_error"
+
+    def __init__(self, message: str = "", *, code: Optional[str] = None) -> None:
+        super().__init__(message)
+        if code is not None:
+            self.code = code
 
 
 class SessionNotFoundError(StorageError):
     """Lanzada cuando un identificador de sesión no existe en la base de datos o en disco."""
-    pass
+    code = "not_found"
 
 
 class FileValidationError(StorageError):
     """Lanzada cuando el archivo no cumple los requisitos de formato o integridad."""
-    pass
+    code = "invalid_file"
 
 
 class FileSizeExceededError(StorageError):
     """Lanzada cuando el tamaño del archivo supera la cuota máxima permitida."""
-    pass
+    code = "too_large"
 
 
 class InsufficientStorageError(StorageError):
     """Lanzada cuando el disco del servidor no tiene espacio libre suficiente para otra subida."""
-    pass
+    code = ErrorCode.DISK_FULL.value
 
 
 @dataclass(frozen=True)
@@ -100,6 +110,20 @@ class AudioProbe:
 
     has_audio: bool
     duration_seconds: Optional[float]
+
+
+@dataclass(frozen=True)
+class StorageUsage:
+    """Espacio de la app en disco, para el pie de "Mis proyectos"."""
+
+    projects_bytes: int  # lo que ocupa la carpeta de almacenamiento (audio, pistas y lo que haya)
+    free_bytes: int
+    total_bytes: int
+
+    @property
+    def can_upload(self) -> bool:
+        """Mismo umbral que ensure_free_disk_space: por debajo, la subida se rechaza con 507."""
+        return self.free_bytes >= settings.min_free_disk_bytes
 
 
 def ffprobe_available() -> bool:
@@ -242,7 +266,7 @@ class StorageManager:
             except Exception:
                 continue
 
-    INTERRUPTED_MESSAGE = "La separación se interrumpió varias veces. Vuelve a intentarlo."
+    INTERRUPTED_MESSAGE = MESSAGES[ErrorCode.INTERRUPTED]
     # Arranques de una separación sin llegar a terminarla antes de rendirse: protege contra una
     # canción que tumba el proceso (p. ej. por falta de memoria) y lo haría en cada reinicio
     MAX_START_ATTEMPTS = 2
@@ -269,7 +293,8 @@ class StorageManager:
             try:
                 if self.repository.get_attempts(session_id) >= self.MAX_START_ATTEMPTS:
                     self.update_session(
-                        session_id, status=SessionStatus.ERROR, error_message=self.INTERRUPTED_MESSAGE
+                        session_id, status=SessionStatus.ERROR, error_message=self.INTERRUPTED_MESSAGE,
+                        error_code=ErrorCode.INTERRUPTED.value,
                     )
                     logger.warning("La sesión %s se interrumpió %d veces: pasa a error.",
                                    session_id, self.MAX_START_ATTEMPTS)
@@ -307,20 +332,23 @@ class StorageManager:
 
         if ext not in settings.allowed_audio_extensions:
             raise FileValidationError(
-                f"Formato '{ext}' no soportado. Formatos admitidos: {', '.join(sorted(settings.allowed_audio_extensions))}."
+                f"Formato '{ext}' no soportado. Formatos admitidos: {', '.join(sorted(settings.allowed_audio_extensions))}.",
+                code="unsupported_format",
             )
         try:
             header = upload_file.file.read(32)
             upload_file.file.seek(0)
         except Exception as exc:
-            raise FileValidationError(f"No fue posible leer el archivo para su validación: {str(exc)}") from exc
+            # El detalle (la excepción) al log; al usuario, qué hacer
+            logger.warning("No se pudo leer la cabecera de %s: %s", safe_filename, exc)
+            raise FileValidationError(MESSAGES[ErrorCode.UNREADABLE_AUDIO], code=ErrorCode.UNREADABLE_AUDIO.value) from exc
 
         if not header:
-            raise FileValidationError("El archivo de audio está vacío.")
+            raise FileValidationError("El archivo de audio está vacío.", code=ErrorCode.UNREADABLE_AUDIO.value)
 
         if not self._check_magic_bytes(ext, header):
             raise FileValidationError(
-                f"El contenido del archivo no corresponde a un archivo {ext.upper()} válido."
+                f"El contenido del archivo no corresponde a un archivo {ext.upper()} válido.", code=ErrorCode.UNREADABLE_AUDIO.value
             )
 
         return ext
@@ -331,9 +359,25 @@ class StorageManager:
         free = shutil.disk_usage(self.storage_dir).free
         if free < settings.min_free_disk_bytes:
             logger.warning("Subida rechazada: solo quedan %d MB libres en %s", free // (1024 * 1024), self.storage_dir)
-            raise InsufficientStorageError(
-                "El servidor no tiene espacio libre suficiente para guardar otra canción."
-            )
+            raise InsufficientStorageError(MESSAGES[ErrorCode.DISK_FULL])
+
+    def storage_usage(self) -> Optional[StorageUsage]:
+        """Lo que ocupan los proyectos y el espacio del disco. None si no se puede leer: es informativo y
+        no debe romper la página."""
+        try:
+            self._ensure_storage_dir()
+            disk = shutil.disk_usage(self.storage_dir)
+            used = 0
+            for folder, _, files in os.walk(self.storage_dir):
+                for name in files:
+                    try:
+                        used += os.path.getsize(os.path.join(folder, name))
+                    except OSError:
+                        pass  # borrado mientras se recorría
+        except OSError:
+            logger.warning("No se pudo medir el almacenamiento en %s", self.storage_dir, exc_info=True)
+            return None
+        return StorageUsage(projects_bytes=used, free_bytes=disk.free, total_bytes=disk.total)
 
     def probe_audio(self, path: Path) -> AudioProbe:
         """Analiza el archivo con ffprobe. Lanza FileValidationError si no se puede leer como audio."""
@@ -348,16 +392,15 @@ class StorageManager:
                 timeout=settings.ffprobe_timeout_seconds, check=False,
             )
         except subprocess.TimeoutExpired as exc:
-            raise FileValidationError("No se pudo analizar el archivo de audio a tiempo.") from exc
+            logger.warning("ffprobe no terminó a tiempo con %s", path.name)
+            raise FileValidationError(MESSAGES[ErrorCode.UNREADABLE_AUDIO], code=ErrorCode.UNREADABLE_AUDIO.value) from exc
         if result.returncode != 0:
             logger.info("ffprobe rechazó %s: %s", path.name, result.stderr.strip()[:300])
-            raise FileValidationError(
-                "No se puede leer el audio: el archivo está dañado o no es un archivo de audio real."
-            )
+            raise FileValidationError(MESSAGES[ErrorCode.UNREADABLE_AUDIO], code=ErrorCode.UNREADABLE_AUDIO.value)
         try:
             data = json.loads(result.stdout or "{}")
         except json.JSONDecodeError as exc:
-            raise FileValidationError("No se pudo analizar el archivo de audio.") from exc
+            raise FileValidationError(MESSAGES[ErrorCode.UNREADABLE_AUDIO], code=ErrorCode.UNREADABLE_AUDIO.value) from exc
 
         audio_streams = [s for s in data.get("streams", []) if s.get("codec_type") == "audio"]
         # La del contenedor; si no la hay, la mayor de las pistas de audio
@@ -382,17 +425,20 @@ class StorageManager:
 
         probe = self.probe_audio(path)
         if not probe.has_audio:
-            raise FileValidationError("El archivo no contiene ninguna pista de audio.")
+            raise FileValidationError("El archivo no contiene ninguna pista de audio.", code=ErrorCode.UNREADABLE_AUDIO.value)
         if probe.duration_seconds is None:
             # Sin duración no se puede aplicar el límite (que protege la CPU), así que no se acepta.
             # Es lo que ffprobe devuelve, por ejemplo, para un WAV sin muestras
-            raise FileValidationError("No se pudo determinar la duración del audio; el archivo podría estar vacío.")
+            raise FileValidationError(
+                "No se pudo determinar la duración del audio; el archivo podría estar vacío.", code=ErrorCode.UNREADABLE_AUDIO.value
+            )
         if probe.duration_seconds <= 0:
-            raise FileValidationError("El archivo de audio está vacío (dura 0 segundos).")
+            raise FileValidationError("El archivo de audio está vacío (dura 0 segundos).", code=ErrorCode.UNREADABLE_AUDIO.value)
         if probe.duration_seconds > settings.max_duration_seconds:
             raise FileValidationError(
                 f"La canción dura {_format_minutes(probe.duration_seconds)} min y el máximo es de "
-                f"{_format_minutes(settings.max_duration_seconds)} min."
+                f"{_format_minutes(settings.max_duration_seconds)} min.",
+                code="too_long",
             )
         return probe
 
@@ -496,8 +542,9 @@ class StorageManager:
         stems: Optional[StemsInfo] = None,
         error_message: Optional[str] = None,
         duration_seconds: Optional[float] = None,
+        error_code: Optional[str] = None,
     ) -> SessionResponse:
-        """Actualiza el estado de la sesión en SQLite de forma atómica."""
+        """Actualiza el estado de la sesión en SQLite de forma atómica (el error, solo en ERROR)."""
         self.get_session(session_id)
         updated = self.repository.update(
             session_id=session_id,
@@ -505,6 +552,7 @@ class StorageManager:
             stems=stems,
             error_message=error_message,
             duration_seconds=duration_seconds,
+            error_code=error_code,
         )
         if updated is None:
             raise SessionNotFoundError(f"Sesión no encontrada: {session_id}")

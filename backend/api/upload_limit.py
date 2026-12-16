@@ -7,17 +7,22 @@ llamar al endpoint. Cualquier comprobación ahí llega cuando el archivo ya est�
 Dos barreras:
 1. Content-Length declarado mayor que el límite: 413 sin leer ni un byte del cuerpo.
 2. Si no lo declara (o miente): se cuentan los bytes según llegan y, al pasarse, se lanza un
-   HTTPException 413 desde receive(). FastAPI deja pasar HTTPException al leer el cuerpo (el resto lo
+   ApiError 413 (una HTTPException) desde receive(). FastAPI deja pasar HTTPException al leer el cuerpo (el resto lo
    convierte en 400), y su manejador de excepciones responde el 413.
 """
 import json
 from typing import Callable
 
-from fastapi import HTTPException, status
+from fastapi import status
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from backend.api.errors import ApiError
+from backend.storage_manager import FileSizeExceededError
 
 # Margen para la envoltura multipart (boundary, cabeceras de la parte, nombre del archivo)
 MULTIPART_OVERHEAD_BYTES = 64 * 1024
+# El mismo código que el 413 que lanza el guardado (StorageManager.save_upload_file)
+TOO_LARGE_CODE = FileSizeExceededError.code
 
 
 class UploadSizeLimitMiddleware:
@@ -49,13 +54,13 @@ class UploadSizeLimitMiddleware:
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > limit:
-                    raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=self._detail())
+                    raise ApiError(status.HTTP_413_CONTENT_TOO_LARGE, TOO_LARGE_CODE, self._detail())
             return message
 
         await self.app(scope, limited_receive, send)
 
     async def _reject(self, send: Send) -> None:
-        body = json.dumps({"detail": self._detail()}).encode("utf-8")
+        body = json.dumps({"detail": self._detail(), "code": TOO_LARGE_CODE}).encode("utf-8")
         await send({
             "type": "http.response.start",
             "status": status.HTTP_413_CONTENT_TOO_LARGE,

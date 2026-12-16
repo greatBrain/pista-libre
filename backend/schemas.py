@@ -48,7 +48,9 @@ class SessionResponse(BaseModel):
     original_filename: str
     status: SessionStatus = SessionStatus.PENDING
     stems: StemsInfo = Field(default_factory=StemsInfo)
+    # Solo en estado "error": mensaje para el usuario y su código estable (ver backend/errors.py)
     error_message: Optional[str] = None
+    error_code: Optional[str] = Field(default=None, examples=["unreadable_audio"])
     duration_seconds: Optional[float] = None
     # Solo mientras la separación está en curso (GET /api/sessions/{id}); no se persisten
     progress: Optional[float] = Field(default=None, ge=0.0, le=1.0, examples=[0.42])
