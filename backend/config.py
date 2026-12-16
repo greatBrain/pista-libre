@@ -36,6 +36,8 @@ class Settings(BaseModel):
     # Configuración del motor de separación (Real por defecto; configurable vía MOCK_DEMUCS=true)
     mock_demucs: bool = os.getenv("MOCK_DEMUCS", "false").lower() in {"1", "true", "yes"}
     demucs_model: str = os.getenv("DEMUCS_MODEL", "hdemucs_mmi")
+    # auto: GPU NVIDIA si PyTorch la ve (torch.cuda.is_available()), si no CPU. cpu | cuda fuerzan uno.
+    demucs_device: str = os.getenv("DEMUCS_DEVICE", "auto")
     demucs_segment: int = 24  # Ventana de 24s (minimiza particiones STFT manteniendo caché L3 en CPU)
     demucs_shifts: int = 0  # Sin time-shift aleatorio (0 vs 1 por defecto) para evitar pasadas extra en CPU
     demucs_overlap: float = 0.02  # Crossfade lineal de 0.48s (2% vs 25%) sin inferencia redundante

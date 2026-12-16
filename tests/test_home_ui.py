@@ -40,12 +40,32 @@ def test_every_download_in_the_result_dialog_is_served_by_the_server(home_html: 
     assert "Audio HQ" not in dialog  # nada de etiquetas que no corresponden a un dato real
 
 
+def _stems_overview(html: str) -> str:
+    start = html.index('<section aria-labelledby="stems-overview-title"')
+    return html[start:html.index("</section>", start)]
+
+
+def test_the_four_stems_are_information_outside_the_upload_card(home_html: str) -> None:
+    """Las 4 pistas informan de lo que se obtiene: fuera de la tarjeta de subida (dentro parecían botones de
+    ella), después de la acción principal, y sin nada que invite a pulsarlas."""
+    overview = _stems_overview(home_html)
+    card_start = home_html.index('<section aria-label="Canción a separar"')
+    card = home_html[card_start:home_html.index("</section>", card_start)]
+    assert "Voz" not in card and "Batería" not in card
+    assert home_html.index("Separar pistas") < home_html.index('aria-labelledby="stems-overview-title"')
+    assert ">Obtendrás 4 pistas separadas</h2>" in overview
+    # Qué se puede hacer con ellas: solo lo que existe (volumen por pista en la sala y descarga en MP3)
+    assert "Ajusta el volumen de cada una en la Sala de ensayo o descárgalas en MP3." in overview
+    assert "Voz principal y coros" in overview  # qué contiene cada una, no solo su nombre
+    assert not re.search(r"<(button|a)\b|cursor-pointer|hover:|shadow", overview)
+
+
 def test_stems_use_one_name_each_across_the_page(home_html: str) -> None:
     """Las 4 pistas se llaman igual en la tarjeta y en el diálogo (antes: Voz / Voz Principal, Bajo / Bajo Eléctrico)."""
     dialog = _decision_dialog(home_html)
-    card = home_html.split('aria-label="Pistas que obtendrás"')[1].split("</ul>")[0]
+    overview = _stems_overview(home_html)
     for name in ("Voz", "Batería", "Bajo", "Otros"):
-        assert f">{name}</span>" in card
+        assert f">{name}</span>" in overview
         assert f">{name}</span>" in dialog
     for old in ("Voz Principal", "Bajo Eléctrico", "Otros (Teclados/Guitarra)"):
         assert old not in home_html

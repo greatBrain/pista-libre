@@ -1,6 +1,7 @@
 {# Tarjeta de subida de la página de inicio. Usa el estado de Alpine definido en index.html
    (selectedFile, isDragging, isProcessing, processingProgress, processingStep, canCancel...).
-   Estructura: origen del audio (pestañas) | zona de archivo con 3 estados | las 4 pistas que se obtienen. #}
+   Estructura: origen del audio (pestañas) | zona de archivo con 3 estados. Las 4 pistas que se obtienen
+   van fuera, debajo de la acción principal (stems_overview.html): dentro de la tarjeta parecían botones. #}
 <div class="w-full space-y-3">
   <section aria-label="Canción a separar" class="w-full rounded-2xl bg-card shadow-card overflow-hidden">
 
@@ -68,7 +69,7 @@
             <!-- B. Archivo elegido, listo para separar -->
             <template x-if="selectedFile && !isProcessing">
                 <div class="w-full max-w-xl 2xl:max-w-2xl flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-3">
-                    <span class="w-12 h-12 2xl:w-14 2xl:h-14 shrink-0 rounded-xl bg-accent/10 text-accent-ink grid place-items-center" aria-hidden="true">
+                    <span class="w-12 h-12 2xl:w-14 2xl:h-14 shrink-0 rounded-full bg-accent/10 text-accent-ink grid place-items-center" aria-hidden="true">
                         <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
                         </svg>
@@ -84,7 +85,7 @@
                             Cambiar
                         </button>
                         <button type="button" @click.stop="removeFile()"
-                            class="h-9 px-3.5 rounded-lg hover:bg-ink/10 text-sm font-semibold text-ink-2 hover:text-ink transition-colors cursor-pointer">
+                            class="h-9 px-3.5 rounded-lg hover:bg-red-400 text-sm font-semibold text-ink-2 hover:text-ink transition-colors cursor-pointer">
                             Quitar
                         </button>
                     </div>
@@ -127,8 +128,6 @@
         </div>
     </div>
 
-    <!-- Las 4 pistas que se obtienen -->
-    {% include "components/instrument_selector.html" %}
   </section>
 
   <!-- Aviso de error de validación o de la separación (paso 09): dice qué pasó y ofrece la acción que

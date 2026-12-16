@@ -156,10 +156,19 @@ dialog:modal {
     overscroll-behavior: contain;
 }
 
+/* Fondo velado y difuminado: separa el diálogo de la página. En oscuro hace falta más velo, porque un
+   negro al 32 % sobre un fondo ya oscuro no se distingue. Selector .dark y no variable: ::backdrop no
+   hereda variables CSS en navegadores anteriores a 2024. */
 dialog::backdrop {
     overflow: hidden;
     overscroll-behavior: contain;
-    background: rgb(0 0 6 / 0.32);
+    background: rgb(0 0 6 / 0.4);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+}
+
+.dark dialog::backdrop {
+    background: rgb(0 0 6 / 0.6);
 }
 
 @media (prefers-reduced-motion: reduce) {

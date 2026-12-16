@@ -6,9 +6,9 @@
 <dialog aria-labelledby="decision-title" aria-describedby="decision-desc" closedby="any"
     x-effect="showDecisionModal ? ($el.open || $el.showModal()) : ($el.open && $el.close())"
     @close="showDecisionModal = false"
-    class="w-[calc(100%-2rem)] max-w-lg rounded-2xl bg-window text-ink p-0 shadow-raised">
+    class="w-[calc(100%-2rem)] max-w-xl rounded-3xl bg-window text-ink p-0 shadow-raised">
 
-    <form method="dialog" class="absolute top-3 right-3">
+    <form method="dialog" class="absolute top-4 right-4">
         <button value="close" aria-label="Cerrar"
             class="w-9 h-9 rounded-full grid place-items-center text-ink-2 hover:text-ink hover:bg-ink/10 transition-colors cursor-pointer">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
@@ -17,20 +17,20 @@
         </button>
     </form>
 
-    <div class="px-6 pt-7 pb-6 sm:px-7">
-        <h1 id="decision-title" class="text-xl font-bold tracking-[-0.015em] pr-10">¡Tus 4 pistas están listas!</h1>
-        <p id="decision-desc" class="mt-1 text-sm text-ink-2">Ensáyalas en la sala o descárgalas por separado.</p>
+    <div class="px-6 pt-8 pb-7 sm:px-9 sm:pt-9 sm:pb-8">
+        <h1 id="decision-title" class="text-2xl font-bold tracking-[-0.015em] pr-10">¡Tus 4 pistas están listas!</h1>
+        <p id="decision-desc" class="mt-1.5 text-base text-ink-2">Ensáyalas en la sala o descárgalas por separado.</p>
 
         <!-- Lista agrupada de pistas (boxed list de GNOME): una fila por pista con su descarga -->
-        <ul role="list" class="mt-5 rounded-xl bg-card shadow-card divide-y divide-ink/[0.08] overflow-hidden">
+        <ul role="list" class="mt-6 rounded-2xl bg-card shadow-card divide-y divide-ink/[0.08] overflow-hidden">
             {% for stem in stems %}
-            <li class="flex items-center gap-3.5 pl-4 pr-2.5 py-3">
-                <span class="w-9 h-9 shrink-0 rounded-full bg-stem-{{ stem.color }} grid place-items-center p-2" aria-hidden="true">
+            <li class="flex items-center gap-4 pl-4 pr-3 py-3.5">
+                <span class="w-10 h-10 shrink-0 rounded-full bg-stem-{{ stem.color }} grid place-items-center p-2" aria-hidden="true">
                     <img src="{{ stem.icon }}" alt="" class="w-full h-full object-contain invert">
                 </span>
                 <span class="flex-1 min-w-0">
-                    <span class="block text-[15px] font-semibold leading-5">{{ stem.name }}</span>
-                    <span class="block text-[13px] leading-5 text-ink-2 truncate">{{ stem.detail }}</span>
+                    <span class="block text-base font-semibold leading-6">{{ stem.name }}</span>
+                    <span class="block text-sm leading-5 text-ink-2 truncate">{{ stem.detail }}</span>
                 </span>
                 <a :href="'/download/{{ stem.file }}' + (sessionId ? '?session=' + sessionId : '')"
                     title="Descargar {{ stem.file }}" aria-label="Descargar {{ stem.name }} ({{ stem.file }})"
@@ -43,13 +43,13 @@
             {% endfor %}
         </ul>
 
-        <div class="mt-6 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+        <div class="mt-7 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
             <a :href="'/download/stems-completos.zip' + (sessionId ? '?session=' + sessionId : '')" download
-                class="h-11 px-5 rounded-full bg-ink/10 hover:bg-ink/15 text-sm font-semibold grid place-items-center transition-colors">
+                class="h-12 px-6 rounded-full bg-ink/10 hover:bg-ink/15 text-[15px] font-semibold grid place-items-center transition-colors">
                 Descargar todo (.zip)
             </a>
             <a :href="sessionId ? '/practice?session=' + sessionId : '/practice'" autofocus
-                class="h-11 px-5 rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold grid place-items-center transition-colors">
+                class="h-12 px-6 rounded-full bg-accent hover:bg-accent-hover text-white text-[15px] font-semibold grid place-items-center transition-colors">
                 Abrir en la sala de ensayo
             </a>
         </div>

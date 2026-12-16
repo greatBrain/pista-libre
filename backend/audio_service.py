@@ -52,12 +52,35 @@ class SeparationCancelled(KeyboardInterrupt):
     """
 
 
+DEVICES = ("auto", "cpu", "cuda")
+
+
+def resolve_device(setting: str, cuda_available: bool) -> str:
+    """Dispositivo para Demucs según DEMUCS_DEVICE. Siempre devuelve uno usable: si se pide cuda y PyTorch no
+    ve ninguna GPU (p. ej. con el PyTorch +cpu), se usa la CPU y se avisa, en vez de que cada separación falle."""
+    choice = setting.strip().lower()
+    if choice not in DEVICES:
+        logger.warning("DEMUCS_DEVICE=%s no es válido (auto, cpu o cuda): se usa auto", setting)
+        choice = "auto"
+    if choice == "cpu":
+        return "cpu"
+    if cuda_available:
+        return "cuda"
+    if choice == "cuda":
+        logger.warning(
+            "DEMUCS_DEVICE=cuda, pero PyTorch no ve ninguna GPU CUDA: se usa la CPU "
+            "(para usar la GPU hay que instalar el PyTorch con CUDA; ver README)"
+        )
+    return "cpu"
+
+
 class AudioService:
     """Encapsula operaciones de separación de audio manteniendo los endpoints desacoplados."""
 
     EXPECTED_STEMS: tuple[str, ...] = ("vocals", "drums", "bass", "other")
     _separator_cache: dict[str, Any] = {}
     _separator_lock = threading.Lock()
+    _device: str = "cpu"  # en el que se cargó el modelo (resolve_device), para el log de tiempos
     # El Separator es único y su callback de progreso es estado compartido: registrar el callback,
     # inferir y retirarlo debe ser exclusivo, o el progreso de una canción acabaría en otra.
     # La cola (backend/jobs.py) ya serializa las separaciones; este lock garantiza lo mismo frente
@@ -471,31 +494,31 @@ class AudioService:
             if separator is None:
                 import huggingface_hub.constants
 
+                device = resolve_device(settings.demucs_device, torch.cuda.is_available())
+                options = dict(
+                    model=model_name,
+                    device=device,
+                    shifts=settings.demucs_shifts,
+                    overlap=settings.demucs_overlap,
+                    segment=effective_segment,
+                    jobs=settings.demucs_jobs,
+                    progress=False,
+                )
                 prev_offline = huggingface_hub.constants.HF_HUB_OFFLINE
                 try:
                     huggingface_hub.constants.HF_HUB_OFFLINE = True
-                    separator = Separator(
-                        model=model_name,
-                        shifts=settings.demucs_shifts,
-                        overlap=settings.demucs_overlap,
-                        segment=effective_segment,
-                        jobs=settings.demucs_jobs,
-                        progress=False,
-                    )
+                    separator = Separator(**options)
                 except Exception:
                     huggingface_hub.constants.HF_HUB_OFFLINE = False
-                    separator = Separator(
-                        model=model_name,
-                        shifts=settings.demucs_shifts,
-                        overlap=settings.demucs_overlap,
-                        segment=effective_segment,
-                        jobs=settings.demucs_jobs,
-                        progress=False,
-                    )
+                    separator = Separator(**options)
                 finally:
                     huggingface_hub.constants.HF_HUB_OFFLINE = prev_offline
 
-                cls._optimize_loaded_model(separator.model)
+                # Reescrituras de capas para OneDNN: solo aceleran en CPU
+                if device == "cpu":
+                    cls._optimize_loaded_model(separator.model)
+                cls._device = device
+                logger.info(f"Modelo {model_name} cargado en {device}")
                 hooked = cls._install_cancel_hooks(separator.model)
                 logger.info(f"Cancelación vigilada en {hooked} capas del modelo {model_name}")
                 cls._separator_cache[model_name] = separator
@@ -533,9 +556,14 @@ class AudioService:
         t0 = time.perf_counter()
         try:
             separator = self._get_separator()
+            t_loaded = time.perf_counter()  # ≈ 0 salvo la primera vez (el modelo queda en caché)
             segment_samples = self._segment_samples(separator)
+            # Demucs decodifica el archivo y luego empieza a inferir: su primer evento separa ambas fases
+            first_event: list[float] = []
 
             def on_demucs_event(info: dict) -> None:
+                if not first_event:
+                    first_event.append(time.perf_counter())
                 self._raise_if_cancelled(session_id)  # Demucs lo llama al empezar y al terminar cada segmento
                 fraction = demucs_fraction(info, settings.demucs_shifts, segment_samples)
                 progress_registry.set(session_id, SEPARATING_SHARE * fraction, Phase.SEPARATING)
@@ -546,8 +574,10 @@ class AudioService:
                 separator.update_parameter(callback=on_demucs_event)
                 AudioService._active_cancel_check = lambda: self._raise_if_cancelled(session_id)
                 try:
+                    t_started = time.perf_counter()
                     with torch.inference_mode():
                         _, sources = separator.separate_audio_file(input_file)
+                    t_separated = time.perf_counter()
                 finally:
                     separator.update_parameter(callback=None)
                     AudioService._active_cancel_check = None
@@ -584,12 +614,21 @@ class AudioService:
 
         # Codificación MP3 concurrente de las 4 pistas (lameenc libera el GIL en C)
         self._report_encoding(session_id, 0)
+        t_encoding = time.perf_counter()
         with ThreadPoolExecutor(max_workers=4) as pool:
             futures = [pool.submit(_encode_single_stem, name) for name in self.EXPECTED_STEMS]
             for done, future in enumerate(as_completed(futures), start=1):
                 future.result()
                 self._report_encoding(session_id, done)
 
-        elapsed = time.perf_counter() - t0
-        logger.info(f"Motor Demucs ({settings.demucs_model}) completó '{input_file.name}' en {elapsed:.2f}s")
-        return sources["vocals"].shape[-1] / separator.samplerate
+        t_end = time.perf_counter()
+        duration = sources["vocals"].shape[-1] / separator.samplerate
+        t_inference = first_event[0] if first_event else t_started
+        total = t_end - t0
+        logger.info(
+            f"Tiempos de {session_id} ({settings.demucs_model}): carga del modelo {t_loaded - t0:.2f}s, "
+            f"decodificación {t_inference - t_started:.2f}s, inferencia {t_separated - t_inference:.2f}s, "
+            f"codificación {t_end - t_encoding:.2f}s, total {total:.2f}s; audio {duration:.1f}s, "
+            f"RTF {total / max(duration, 1e-9):.2f} ({AudioService._device}, {torch.get_num_threads()} hilos)"
+        )
+        return duration

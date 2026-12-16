@@ -1,0 +1,21 @@
+{# Las 4 pistas que se obtienen, debajo de la acción principal del inicio (index.html): informan, no se pulsan.
+   Cada pista lleva una franja vertical gris (bg-ink/20: el token de texto, así se adapta solo al tema oscuro).
+   Sin fondo, sombra, borde ni estados de ratón, para no parecer botones ni competir con la zona de subida.
+   Mientras se separa (isProcessing, del componente de index.html), las franjas laten en secuencia. #}
+{% from "components/stems.html" import stems %}
+<section aria-labelledby="stems-overview-title" class="mt-12 2xl:mt-16 compact:mt-8">
+    <h2 id="stems-overview-title" class="text-lg sm:text-xl 2xl:text-2xl font-bold tracking-[-0.01em] text-ink">Obtendrás {{ stems | length }} pistas separadas</h2>
+    <p class="mt-1 text-[15px] 2xl:text-base text-ink-2">Ajusta el volumen de cada una en la Sala de ensayo o descárgalas en MP3.</p>
+    <ul role="list" class="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-5">
+        {% for stem in stems %}
+        <li class="flex gap-3 min-w-0">
+            <span aria-hidden="true" :class="isProcessing ? 'animate-pulse' : ''" style="animation-delay: {{ loop.index0 * 150 }}ms"
+                class="w-1 shrink-0 rounded-full bg-ink/20"></span>
+            <span class="min-w-0 py-0.5">
+                <span class="block text-[17px] 2xl:text-lg font-semibold text-ink">{{ stem.name }}</span>
+                <span class="block mt-0.5 text-[15px] 2xl:text-base leading-snug text-ink-2">{{ stem.detail }}</span>
+            </span>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
