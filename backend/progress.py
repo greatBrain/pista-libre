@@ -15,6 +15,7 @@ from typing import Any, Optional
 
 class Phase(str, Enum):
     QUEUED = "queued"          # esperando a que termine otra separación
+    DOWNLOADING = "downloading"  # descargando los pesos del modelo (la primera vez que se usa un perfil)
     SEPARATING = "separating"  # inferencia de Demucs
     ENCODING = "encoding"      # codificación de los stems a MP3
     # Al terminar no hay fase "done": la sesión pasa a READY y su entrada se borra del registro

@@ -25,6 +25,14 @@ def fake_audio_probe(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyP
     )
 
 
+@pytest.fixture(autouse=True)
+def models_on_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Los tests no dependen de qué modelos haya descargado cada máquina: por defecto, todos en disco.
+    Los tests de la descarga lo cambian con monkeypatch."""
+    monkeypatch.setattr("backend.audio_service.weights_cached", lambda model: True)
+    monkeypatch.setattr("backend.main.weights_cached", lambda model: True)
+
+
 @pytest.fixture()
 def separate_and_wait() -> SeparateAndWait:
     """Pide la separación y, si queda en la cola (202), consulta el estado hasta que termine.
@@ -33,8 +41,11 @@ def separate_and_wait() -> SeparateAndWait:
     igual que en la app; en modo simulado termina en milisegundos.
     """
 
-    def _run(client: TestClient, session_id: str, timeout: float = 10.0) -> tuple[int, dict]:
-        res = client.post(f"/api/sessions/{session_id}/separate")
+    def _run(
+        client: TestClient, session_id: str, timeout: float = 10.0, profile: str | None = None
+    ) -> tuple[int, dict]:
+        params = {"profile": profile} if profile else None
+        res = client.post(f"/api/sessions/{session_id}/separate", params=params)
         if res.status_code != 202:
             return res.status_code, res.json()
         deadline = time.monotonic() + timeout

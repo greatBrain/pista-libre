@@ -9,7 +9,7 @@
     <div class="relative md:w-64 2xl:w-72 shrink-0 flex items-center gap-3 pl-5 pr-4 py-3 md:border-r border-ink/[0.08]">
         <span class="absolute left-0 inset-y-0 w-1 bg-stem-{{ stem.color }} transition-opacity"
             :class="isTrackDimmed('{{ key }}') ? 'opacity-30' : ''" aria-hidden="true"></span>
-        <span class="w-10 h-10 shrink-0 rounded-full bg-stem-{{ stem.color }} grid place-items-center p-2.5 transition-opacity"
+        <span class="w-11 h-11 shrink-0 rounded-full bg-stem-{{ stem.color }} grid place-items-center p-2.5 transition-opacity"
             :class="isTrackDimmed('{{ key }}') ? 'opacity-40' : ''" aria-hidden="true">
             <img src="{{ stem.icon }}" alt="" class="w-full h-full object-contain invert">
         </span>
@@ -19,11 +19,11 @@
                 <div class="flex items-center gap-1 shrink-0">
                     <button type="button" @click="toggleMute('{{ key }}')"
                         :aria-pressed="tracks.{{ key }}.muted.toString()" aria-label="Silenciar {{ stem.name }}" title="Silenciar"
-                        class="w-8 h-8 rounded-md text-xs font-bold transition-colors cursor-pointer"
+                        class="w-8 h-8 rounded-full text-xs font-bold transition-colors cursor-pointer"
                         :class="tracks.{{ key }}.muted ? 'bg-ink text-window' : 'bg-ink/[0.08] text-ink-2 dark:text-ink/75 hover:bg-ink/15 hover:text-ink'">M</button>
                     <button type="button" @click="toggleSolo('{{ key }}')"
                         :aria-pressed="tracks.{{ key }}.solo.toString()" aria-label="Solo de {{ stem.name }}" title="Solo"
-                        class="w-8 h-8 rounded-md text-xs font-bold transition-colors cursor-pointer"
+                        class="w-8 h-8 rounded-full text-xs font-bold transition-colors cursor-pointer"
                         :class="tracks.{{ key }}.solo ? 'bg-accent text-white' : 'bg-ink/[0.08] text-ink-2 dark:text-ink/75 hover:bg-ink/15 hover:text-ink'">S</button>
                 </div>
             </div>

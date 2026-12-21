@@ -90,8 +90,8 @@ def test_projects_panel_partial_lists_the_new_project(tmp_path, monkeypatch, sep
             empty = client.get("/partials/projects").text
             assert "No hay proyectos" in empty
             # Sin proyectos el buscador sigue en su sitio, pero desactivado
-            toggle = re.search(r'<button[^>]*aria-controls="projects-search"[^>]*>', empty).group(0)
-            assert re.search(r"\sdisabled[\s>]", toggle)
+            search = re.search(r'<input type="search"[^>]*id="projects-search"[^>]*>', empty).group(0)
+            assert re.search(r"\sdisabled[\s>]", search)
             up = client.post("/api/sessions/upload", files={"file": ("nueva_toma.mp3", b"ID3\x04\x00\x00\x00\x00\x00\x00toma", "audio/mpeg")})
             session_id = up.json()["session_id"]
             separate_and_wait(client, session_id)

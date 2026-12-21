@@ -5,6 +5,7 @@ from enum import Enum
 from typing import Optional
 from pydantic import BaseModel, Field
 
+from backend.config import ProfileKey
 from backend.progress import Phase
 
 
@@ -52,6 +53,8 @@ class SessionResponse(BaseModel):
     error_message: Optional[str] = None
     error_code: Optional[str] = Field(default=None, examples=["unreadable_audio"])
     duration_seconds: Optional[float] = None
+    # Perfil de calidad con el que se separó (o se separará); las sesiones anteriores al paso 11, fast
+    profile: ProfileKey = ProfileKey.FAST
     # Solo mientras la separación está en curso (GET /api/sessions/{id}); no se persisten
     progress: Optional[float] = Field(default=None, ge=0.0, le=1.0, examples=[0.42])
     phase: Optional[Phase] = None

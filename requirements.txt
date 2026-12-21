@@ -12,6 +12,7 @@ demucs>=4
 lameenc>=1.7.0
 numpy>=1.26  # picos de la forma de onda (ya la instala torch; se declara porque se usa directamente)
 huggingface-hub>=0.25.0
+psutil>=5.9  # núcleos físicos de la CPU para elegir los hilos de PyTorch
 
 # Pruebas Automatizadas
 pytest>=8.3.0

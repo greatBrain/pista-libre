@@ -1,12 +1,75 @@
 """Configuración centralizada del backend de Pista Libre.
 Gestiona rutas del sistema de archivos y parámetros del servidor de forma declarativa.
 """
+import logging
 import os
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
+from typing import Optional
+
 from dotenv import load_dotenv
 from pydantic import BaseModel
 
+from backend.cpu_threads import detect_cores, resolve_torch_threads
+
 load_dotenv()
+
+
+class ProfileKey(str, Enum):
+    FAST = "fast"
+    BALANCED = "balanced"
+    MAX = "max"
+
+
+@dataclass(frozen=True)
+class SeparationProfile:
+    """Modelo y parámetros de Demucs, y codificación MP3, de un perfil de calidad.
+
+    segment: segundos por pasada; None = el del modelo (obligatorio en los Transformer htdemucs*,
+    que aceptan como máximo 7,8 s). shifts: pasadas desplazadas que se promedian; multiplican el
+    tiempo, así que solo se usan en GPU (gpu_shifts). reference_rtf: segundos de proceso por segundo
+    de audio en CPU, medidos en un i7-8565U con 4 hilos (paso 11); el tiempo estimado lo sustituye por el RTF
+    real de las últimas separaciones del perfil en cuanto las hay.
+    """
+
+    key: ProfileKey
+    label: str
+    model: str
+    overlap: float
+    segment: Optional[int]
+    gpu_shifts: int
+    mp3_bitrate: int
+    mp3_preset: int  # LAME: 2 = mejor calidad, 7 = más rápido
+    reference_rtf: float
+
+
+PROFILES: dict[ProfileKey, SeparationProfile] = {
+    profile.key: profile
+    for profile in (
+        # Demucs v3: el más rápido en CPU. Ventana de 24 s y solapamiento del 2 %: menos pasadas
+        SeparationProfile(ProfileKey.FAST, "Rápido", "hdemucs_mmi", 0.02, 24, 0, 192, 7, 0.5),
+        # Hybrid Transformer v4, el recomendado por Demucs. Solapamiento 0,1 (la documentación dice que
+        # el 0,25 por defecto "can probably be reduced to 0.1")
+        SeparationProfile(ProfileKey.BALANCED, "Equilibrado", "htdemucs", 0.1, None, 0, 256, 2, 1.1),
+        # htdemucs afinado: 4 submodelos, uno por pista ("4 times more time but might be a bit better")
+        SeparationProfile(ProfileKey.MAX, "Máxima", "htdemucs_ft", 0.25, None, 1, 320, 2, 4.6),
+    )
+}
+
+
+def _default_profile(value: Optional[str]) -> ProfileKey:
+    try:
+        return ProfileKey((value or ProfileKey.FAST.value).strip().lower())
+    except ValueError:
+        logging.getLogger(__name__).warning(
+            "DEMUCS_PROFILE=%s no es válido (fast, balanced o max): se usa fast", value
+        )
+        return ProfileKey.FAST
+
+
+_torch_threads, _torch_threads_reason = resolve_torch_threads(os.getenv("DEMUCS_TORCH_THREADS"), *detect_cores())
+
 
 class Settings(BaseModel):
     app_name: str = "Pista Libre"
@@ -35,16 +98,14 @@ class Settings(BaseModel):
 
     # Configuración del motor de separación (Real por defecto; configurable vía MOCK_DEMUCS=true)
     mock_demucs: bool = os.getenv("MOCK_DEMUCS", "false").lower() in {"1", "true", "yes"}
-    demucs_model: str = os.getenv("DEMUCS_MODEL", "hdemucs_mmi")
+    # Perfil de calidad de las separaciones que no piden otro (fast por defecto: el más rápido)
+    default_profile: ProfileKey = _default_profile(os.getenv("DEMUCS_PROFILE"))
     # auto: GPU NVIDIA si PyTorch la ve (torch.cuda.is_available()), si no CPU. cpu | cuda fuerzan uno.
     demucs_device: str = os.getenv("DEMUCS_DEVICE", "auto")
-    demucs_segment: int = 24  # Ventana de 24s (minimiza particiones STFT manteniendo caché L3 en CPU)
-    demucs_shifts: int = 0  # Sin time-shift aleatorio (0 vs 1 por defecto) para evitar pasadas extra en CPU
-    demucs_overlap: float = 0.02  # Crossfade lineal de 0.48s (2% vs 25%) sin inferencia redundante
     demucs_jobs: int = 0  # Un único pool secuencial de segmentos para evitar thrashing de caché L3
-    demucs_torch_threads: int = max(1, min(6, (os.cpu_count() or 4) - 2))  # 6 hilos OpenMP/OneDNN dedicados
-    demucs_mp3_bitrate: int = 192  # Bitrate óptimo velocidad/calidad para pistas de ensayo
-    demucs_mp3_preset: int = 7  # Codificación LAME rápida (2=más lento, 7=más veloz)
+    # Según los núcleos físicos de la CPU (reglas en backend/cpu_threads.py); DEMUCS_TORCH_THREADS lo fija a mano
+    demucs_torch_threads: int = _torch_threads
+    demucs_torch_threads_reason: str = _torch_threads_reason
 
 
 settings = Settings()

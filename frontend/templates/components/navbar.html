@@ -1,39 +1,24 @@
 {# Cabecera al estilo de una barra de título GNOME: sigue el tema (claro/oscuro), es neutra y deja
-   el color para el audio. Escritorio: marca | selector de vistas centrado | tema.
-   Móvil (< lg): marca | tema + menú desplegable con las mismas vistas. #}
-{% set nav_items = [
-    ('home', '/', 'Inicio', 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6'),
-    ('practice', '/practice', 'Sala de ensayo', 'M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3'),
-] %}
+   el color para el audio. Solo marca y tema: las vistas (Inicio, Sala de ensayo) están en la barra lateral,
+   como en las apps GNOME con panel lateral. Mientras la barra lateral no está al lado del contenido (por
+   debajo de lg en Inicio y de xl en la sala, ver demo_sessions.html), un menú las ofrece aquí. #}
+{% from "components/nav_items.html" import nav_items %}
+{% set menu_hidden = 'xl:hidden' if active_tab == 'practice' else 'lg:hidden' %}
 <header class="sticky top-0 z-30 w-full bg-window border-b border-ink/10">
-    <div class="w-full px-3 sm:px-4 lg:px-5 h-14 flex items-center justify-between gap-3 relative">
+    <div class="w-full px-3 sm:px-4 lg:px-5 h-14 flex items-center justify-between gap-3">
 
         <!-- Marca -->
-        <a href="/" class="flex items-center gap-2.5 shrink-0 rounded-lg pl-1 pr-2 py-1 -ml-1 hover:bg-ink/5 transition-colors">
+        <a href="/" class="flex items-center gap-2.5 shrink-0 rounded-xl pl-1 pr-2 py-1 -ml-1 hover:bg-ink/5 transition-colors">
             <img src="/assets/img/icons/music-symbol.svg" alt="" class="w-7 h-7 dark:invert">
             <span class="text-[15px] font-semibold tracking-tight text-ink">Pista Libre</span>
         </a>
 
-        <!-- Selector de vistas (escritorio) -->
-        <nav aria-label="Navegación principal" class="hidden lg:flex items-center gap-1 absolute left-1/2 -translate-x-1/2">
-            {% for key, href, label, icon in nav_items %}
-            {% set is_active = active_tab == key %}
-            <a href="{{ href }}" {% if is_active %}aria-current="page"{% endif %}
-                class="flex items-center gap-2 h-9 px-3.5 rounded-lg text-sm transition-colors {% if is_active %}bg-ink/10 text-ink font-semibold{% else %}text-ink-2 font-medium hover:bg-ink/5 hover:text-ink{% endif %}">
-                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="{{ icon }}" />
-                </svg>
-                <span>{{ label }}</span>
-            </a>
-            {% endfor %}
-        </nav>
-
         <div class="flex items-center gap-2">
             {% include "components/mode-switcher.html" %}
 
-            <!-- Menú (móvil, < lg) -->
+            <!-- Menú de vistas (mientras la barra lateral no está al lado) -->
             <button type="button" @click="mobileMenuOpen = !mobileMenuOpen"
-                class="lg:hidden w-9 h-9 rounded-lg flex items-center justify-center text-ink hover:bg-ink/10 transition-colors"
+                class="{{ menu_hidden }} w-9 h-9 rounded-xl flex items-center justify-center text-ink hover:bg-ink/10 transition-colors"
                 :aria-expanded="mobileMenuOpen.toString()" aria-controls="mobile-nav" aria-label="Menú de navegación">
                 <svg x-show="!mobileMenuOpen" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
@@ -45,17 +30,17 @@
         </div>
     </div>
 
-    <!-- Menú desplegable (móvil, < lg) -->
+    <!-- Menú desplegable de vistas -->
     <nav id="mobile-nav" aria-label="Navegación principal" x-show="mobileMenuOpen" x-cloak
         @click.outside="if (!$event.target.closest('[aria-controls=mobile-nav]')) mobileMenuOpen = false"
         x-transition:enter="transition ease-out duration-150" x-transition:enter-start="opacity-0 -translate-y-1"
         x-transition:enter-end="opacity-100 translate-y-0" x-transition:leave="transition ease-in duration-100"
         x-transition:leave-start="opacity-100" x-transition:leave-end="opacity-0"
-        class="lg:hidden border-t border-ink/10 bg-window px-3 py-2 space-y-1">
+        class="{{ menu_hidden }} border-t border-ink/10 bg-window px-3 py-2 space-y-1">
         {% for key, href, label, icon in nav_items %}
         {% set is_active = active_tab == key %}
         <a href="{{ href }}" {% if is_active %}aria-current="page"{% endif %}
-            class="flex items-center gap-3 h-11 px-3 rounded-lg text-sm transition-colors {% if is_active %}bg-ink/10 text-ink font-semibold{% else %}text-ink-2 font-medium hover:bg-ink/5 hover:text-ink{% endif %}">
+            class="flex items-center gap-3 h-11 px-3 rounded-xl text-sm transition-colors {% if is_active %}bg-ink/10 text-ink font-semibold{% else %}text-ink-2 font-medium hover:bg-ink/5 hover:text-ink{% endif %}">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="{{ icon }}" />
             </svg>

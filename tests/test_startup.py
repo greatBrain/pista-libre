@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from backend.api.deps import get_storage_manager
 from backend.audio_service import AudioService
-from backend.config import settings
+from backend.config import PROFILES, settings
 from backend.main import app
 from backend.schemas import SessionStatus
 from backend.storage_manager import StorageManager
@@ -137,7 +137,7 @@ def test_health_reports_model_not_ready_until_loaded(
     try:
         with _start_app(storage) as client:
             assert client.get("/health").json()["model_ready"] is False
-            AudioService._separator_cache[settings.demucs_model] = object()
+            AudioService._separator_cache[PROFILES[settings.default_profile].model] = object()
             assert client.get("/health").json()["model_ready"] is True
     finally:
         app.dependency_overrides.clear()

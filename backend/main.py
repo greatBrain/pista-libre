@@ -22,7 +22,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from backend.asset_urls import make_asset_url
-from backend.config import settings
+from backend.config import PROFILES, settings
+from backend.model_cache import weights_cached
 from backend.schemas import HealthResponse
 from backend.api.routes.sessions import router as sessions_router
 from backend.api.deps import get_storage_manager
@@ -99,6 +100,8 @@ templates.env.globals["upload_limits"] = {
     "max_bytes": settings.max_upload_size_bytes,
     "max_mb": settings.max_upload_size_bytes // (1024 * 1024),
 }
+# Nombre de cada perfil de calidad, para "Mis proyectos" (dos versiones de una canción se distinguen por él)
+templates.env.globals["profile_labels"] = {key.value: profile.label for key, profile in PROFILES.items()}
 # URLs de estáticos con la huella de su contenido: un CSS/JS editado no se queda en la caché del navegador
 templates.env.globals["asset_url"] = make_asset_url({
     "/static/css/": settings.frontend_dir / "css",
@@ -183,8 +186,29 @@ async def serve_home(
     return templates.TemplateResponse(
         request=request,
         name="index.html",
-        context={"active_tab": "home", **_projects_panel_context(storage)},
+        context={
+            "active_tab": "home",
+            "separation_profiles": _separation_profiles(storage),
+            "default_profile": settings.default_profile.value,
+            **_projects_panel_context(storage),
+        },
     )
+
+
+def _separation_profiles(storage: StorageManager) -> list[dict]:
+    """Perfiles para el selector, con el RTF con el que la página estima cuánto tardará cada uno: el de las
+    últimas separaciones del perfil en esta máquina o, si aún no hay ninguna, el de referencia. `cached`
+    dice si el modelo ya está en disco; si no, la primera separación con ese perfil lo descarga."""
+    measured = storage.repository.measured_rtf()
+    return [
+        {
+            "key": key.value,
+            "label": profile.label,
+            "rtf": round(measured.get(key, profile.reference_rtf), 3),
+            "cached": settings.mock_demucs or weights_cached(profile.model),
+        }
+        for key, profile in PROFILES.items()
+    ]
 
 
 @app.get("/partials/projects", response_class=HTMLResponse, include_in_schema=False)
@@ -227,6 +251,8 @@ async def serve_practice(
                 "stems": {name: stem_urls[name] or original_url for name in STEM_NAMES},
                 "stems_ready": all(real_stems.values()),
                 "real_stems": real_stems,
+                "profile": user_session.profile.value,
+                "duration_seconds": user_session.duration_seconds,
             }
         except (SessionNotFoundError, OSError):
             song_info = _empty_song_info(title="Proyecto no encontrado", duration="0:00")
@@ -240,6 +266,8 @@ async def serve_practice(
         context={
             "active_tab": "practice",
             "song_info": song_info,
+            # Separar la canción en otra calidad (como un proyecto nuevo), con el tiempo estimado de cada una
+            "separation_profiles": _separation_profiles(storage),
             # Panel lateral "Mis proyectos": cambiar de sesión sin volver al inicio
             **_projects_panel_context(storage),
             "active_session_id": None if song_info["id"] == "custom" else song_info["id"],

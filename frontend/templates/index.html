@@ -26,6 +26,11 @@
         allowedExtensions: ['.mp3', '.wav', '.flac', '.aac', '.m4a', '.ogg'],
         // Solo protección: el límite real es la duración, que el servidor comprueba con ffprobe
         maxFileSizeBytes: {{ upload_limits.max_bytes }},
+        // Perfil de calidad (paso 11). rtf: segundos de proceso por segundo de audio, medido en las últimas
+        // separaciones de esta máquina (o de referencia); con la duración de la canción da el tiempo estimado.
+        // cached: el modelo ya está en disco (si no, la primera separación lo descarga)
+        profiles: {{ separation_profiles | tojson | forceescape }},
+        profile: '{{ default_profile }}',
 
         handleDragOver(e) {
             if (this.isProcessing) return;
@@ -96,8 +101,27 @@
                 name: file.name,
                 sizeFormatted: this.formatBytes(file.size),
                 extension: ext.replace('.', '').toUpperCase(),
-                raw: file
+                raw: file,
+                durationSeconds: 0
             };
+            this.readDuration(this.selectedFile);
+        },
+        // Duración de la canción leída en el navegador (solo los metadatos, sin decodificarla) para estimar
+        // cuánto tardará cada perfil. Si el navegador no sabe leer el formato, no hay estimación
+        readDuration(entry) {
+            const url = URL.createObjectURL(entry.raw);
+            const audio = new Audio();
+            const release = () => URL.revokeObjectURL(url);
+            audio.preload = 'metadata';
+            audio.onloadedmetadata = () => {
+                if (Number.isFinite(audio.duration)) entry.durationSeconds = audio.duration;
+                release();
+            };
+            audio.onerror = release;
+            audio.src = url;
+        },
+        estimateFor(option) {
+            return formatEstimate(this.selectedFile ? this.selectedFile.durationSeconds : 0, option);
         },
         removeFile() {
             this.selectedFile = null;
@@ -157,7 +181,7 @@
         _progressTimer: null,
         _baseTitle: document.title,
         // Separación en curso guardada en el navegador: recargar o cerrar la pestaña no la pierde
-        PENDING_KEY: 'pistaLibre.pendingSeparation',
+        PENDING_KEY: PENDING_SEPARATION_KEY,
 
         // Alpine llama a init() al montar el componente
         init() {
@@ -169,6 +193,7 @@
         phaseLabels: {
             // La cola también incluye el instante antes de empezar, aunque no haya otra canción delante
             queued: 'En cola: empezará en cuanto el motor quede libre…',
+            downloading: 'Descargando el modelo de esta calidad (solo la primera vez)…',
             separating: 'Separando voz, batería, bajo y otros instrumentos…',
             encoding: 'Guardando las pistas en MP3…',
         },
@@ -398,7 +423,7 @@
                 this.processingStep = this.phaseLabels.separating;
                 this.creepProgress(95);
 
-                const sepResponse = await fetch(`/api/sessions/${this.sessionId}/separate`, {
+                const sepResponse = await fetch(`/api/sessions/${this.sessionId}/separate?profile=${encodeURIComponent(this.profile)}`, {
                     method: 'POST'
                 });
 
@@ -440,6 +465,23 @@
             <div class="mt-7 sm:mt-8 2xl:mt-10 compact:mt-5">
                 {% include "components/dropzone.html" %}
             </div>
+
+            <!-- Calidad de la separación (paso 11): más calidad, más tiempo. Solo con una canción elegida, que es
+                 cuando hay algo que decidir y su duración permite estimar cuánto tardará cada opción.
+                 Radios nativos (flechas del teclado incluidas) con la forma del selector de origen. -->
+            <fieldset x-show="selectedFile && !isProcessing" x-cloak class="mt-6 2xl:mt-8 compact:mt-4 mx-auto w-full max-w-xl">
+                <legend class="mb-2 w-full text-center text-sm text-ink-2">Calidad de la separación</legend>
+                <div class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-ink/[0.06]">
+                    <template x-for="option in profiles" :key="option.key">
+                        <label class="h-12 flex flex-col items-center justify-center rounded-lg text-sm cursor-pointer transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-ink"
+                            :class="profile === option.key ? 'bg-card dark:bg-white/[0.12] shadow-card font-semibold text-ink' : 'font-medium text-ink-2 hover:text-ink'">
+                            <input type="radio" name="separation-profile" class="sr-only" :value="option.key" x-model="profile">
+                            <span x-text="option.label"></span>
+                            <span x-show="estimateFor(option)" x-text="estimateFor(option)" class="text-xs font-normal text-ink-2 tabular-nums"></span>
+                        </label>
+                    </template>
+                </div>
+            </fieldset>
 
             <!-- Acción principal. Mientras se separa queda desactivada en el mismo sitio (sin saltos de diseño):
                  el progreso y Cancelar están en la tarjeta. -->

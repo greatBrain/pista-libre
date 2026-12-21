@@ -5,16 +5,19 @@ Responsabilidad:
 - Delegar la validación y el almacenamiento al StorageManager.
 - Eliminar sesiones (carpeta en disco + registro en SQLite).
 - Cancelar una separación en espera o en curso.
+- Separar de nuevo una canción con otro perfil de calidad, como un proyecto nuevo.
 - Servir la forma de onda de las 4 pistas para la sala de ensayo.
 - Manejar códigos de estado HTTP semánticos (201, 202, 204, 400, 404, 409, 413, 503, 507).
 - Responder los errores con un mensaje para el usuario y un código estable (ApiError, paso 09):
   el detalle técnico va al log, nunca a la respuesta.
 """
-from fastapi import APIRouter, Depends, File, Response, UploadFile, status
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 
 from backend.api.deps import get_audio_service, get_storage_manager
 from backend.api.errors import ApiError
-from backend.config import settings
+from backend.config import ProfileKey, settings
 from backend.errors import ErrorCode, humanize_error
 from backend.waveform import WaveformError, load_or_compute
 from backend.audio_service import AudioProcessingError, AudioService, NothingToCancelError
@@ -190,15 +193,19 @@ def delete_session(
 def separate_session_audio(
     session_id: str,
     response: Response,
+    profile: Optional[ProfileKey] = Query(
+        None, description="Perfil de calidad: fast, balanced o max. Sin indicar, el que ya tiene la sesión"
+    ),
     audio_service: AudioService = Depends(get_audio_service),
 ) -> SessionResponse:
     """Responde al instante.
 
-    - 200: la sesión ya estaba separada, o es un duplicado de otra ya separada (se retorna esa).
+    - 200: la sesión ya estaba separada, o es un duplicado de otra ya separada con el mismo perfil
+      (se retorna esa). Una sesión ya separada conserva su perfil aunque se pida otro.
     - 202: la separación queda en la cola (o ya lo estaba); el progreso se consulta con GET.
     """
     try:
-        session = audio_service.enqueue_separation(session_id)
+        session = audio_service.enqueue_separation(session_id, profile)
         if session.status in (SessionStatus.QUEUED, SessionStatus.PROCESSING):
             response.status_code = status.HTTP_202_ACCEPTED
         return session
@@ -208,6 +215,43 @@ def separate_session_audio(
         logger.exception("No se pudo pedir la separación de %s", session_id)
         code, message = humanize_error(error)
         raise ApiError(status.HTTP_500_INTERNAL_SERVER_ERROR, code.value, message)
+
+
+@router.post(
+    "/{session_id}/reseparate",
+    response_model=SessionResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Separar de nuevo la canción de una sesión con otro perfil, como un proyecto nuevo",
+    responses={
+        202: {"model": SessionResponse, "description": "Encolada: consultar GET /sessions/{id} con el id devuelto"},
+        507: {"description": "El servidor no tiene espacio libre en disco"},
+    },
+)
+def reseparate_session_audio(
+    session_id: str,
+    response: Response,
+    profile: ProfileKey = Query(..., description="Perfil de calidad de la nueva versión: fast, balanced o max"),
+    audio_service: AudioService = Depends(get_audio_service),
+) -> SessionResponse:
+    """Copia el audio original en una sesión nueva y la separa con `profile`; la sesión de origen no cambia.
+
+    - 200: esa versión ya existía (misma canción y mismo perfil): se retorna, y la copia se descarta.
+    - 202: la nueva versión queda en la cola; el progreso se consulta con GET.
+    """
+    try:
+        copy = audio_service.storage.copy_session(session_id)
+        session = audio_service.enqueue_separation(copy.session_id, profile)
+    except SessionNotFoundError:
+        raise _not_found()
+    except InsufficientStorageError as exc:
+        raise ApiError(status.HTTP_507_INSUFFICIENT_STORAGE, exc.code, str(exc))
+    except StorageError as error:
+        logger.exception("No se pudo separar %s con el perfil %s", session_id, profile.value)
+        code, message = humanize_error(error)
+        raise ApiError(status.HTTP_500_INTERNAL_SERVER_ERROR, code.value, message)
+    if session.status in (SessionStatus.QUEUED, SessionStatus.PROCESSING):
+        response.status_code = status.HTTP_202_ACCEPTED
+    return session
 
 
 @router.post(

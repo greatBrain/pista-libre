@@ -162,7 +162,6 @@ def test_home_lists_more_than_ten_ready_projects(client: TestClient, separate_an
         assert f"/practice?session={session_id}" in html
 
     sidebar = _projects_sidebar(html)
-    assert "12 canciones" in sidebar
     assert re.search(r'<input type="search"[^>]*aria-label="Buscar en mis proyectos"', sidebar)
 
 
@@ -206,22 +205,18 @@ def test_practice_room_shows_projects_sidebar_and_marks_open_session(client: Tes
     active_link = sidebar.split('aria-current="page"')[0].rsplit("<a ", 1)[1]
     assert f"/practice?session={first_id}" in active_link
 
-    # Cabecera fija (el título no es un botón plegable): buscador siempre presente, encima del título,
-    # recuento y, en la sala, acceso a separar otra canción.
-    assert ">Mis proyectos</h2>" in sidebar and not re.search(r"<button[^>]*>\s*<h2", sidebar)
-    assert "2 canciones" in sidebar
-    toggle = re.search(r'<button[^>]*aria-controls="projects-search"[^>]*>', sidebar).group(0)
-    assert not re.search(r"\sdisabled[\s>]", toggle)  # con proyectos se puede buscar, aunque sean pocos
-    assert sidebar.index('id="projects-search"') < sidebar.index("<h2")
-    assert re.search(r'<a href="/"[^>]*aria-label="Separar una canción"', sidebar)
-    assert 'aria-label="Separar una canción"' not in _projects_sidebar(client.get("/").text)  # en Inicio sobra
+    # Cabecera fija: el buscador está siempre desplegado (sin lupa que lo pliegue) y, con proyectos, activo
+    search = re.search(r'<input type="search"[^>]*id="projects-search"[^>]*>', sidebar).group(0)
+    assert not re.search(r"\sdisabled[\s>]", search)
+    assert "invisible" not in search and 'aria-controls="projects-search"' not in sidebar
+    # El "+" de la sala sobraba: la fila "Inicio" de la barra lateral lleva al mismo sitio
+    assert 'aria-label="Separar una canción"' not in sidebar
 
-    # Inicio y sala vacía: mismo panel, sin sesión marcada
-    for url in ("/", "/practice"):
-        page = client.get(url).text
-        sidebar = _projects_sidebar(page)
+    # Inicio y sala vacía: mismo panel, sin proyecto marcado (la marca es de la fila de la vista)
+    for url, view in (("/", "Inicio"), ("/practice", "Sala de ensayo")):
+        sidebar = _projects_sidebar(client.get(url).text)
         assert f"/practice?session={first_id}" in sidebar
-        assert 'aria-current="page"' not in sidebar
+        assert re.findall(r'aria-current="page"[^>]*>.*?<span>([^<]+)</span>', sidebar, re.S) == [view]
 
 
 def _projects_sidebar(html: str) -> str:
@@ -355,14 +350,27 @@ def test_storage_auto_indexes_preexisting_disk_sessions_for_sha256_cache(
 
 
 
-@pytest.mark.parametrize(("url", "current_label"), [("/", "Inicio"), ("/practice", "Sala de ensayo")])
-def test_header_marks_the_current_view(client: TestClient, url: str, current_label: str) -> None:
-    """La cabecera marca la vista actual (aria-current) en su selector, y solo esa."""
+@pytest.mark.parametrize(
+    ("url", "current_label", "menu_hidden", "sidebar_nav"),
+    [("/", "Inicio", "lg:hidden", "lg:flex"), ("/practice", "Sala de ensayo", "xl:hidden", "xl:flex")],
+)
+def test_views_live_in_the_sidebar_and_in_a_menu_only_while_it_is_not_beside(
+    client: TestClient, url: str, current_label: str, menu_hidden: str, sidebar_nav: str
+) -> None:
+    """Las vistas están en la barra lateral (como en las apps GNOME con panel lateral), no en la cabecera.
+    Mientras la barra lateral no está al lado del contenido (lg en Inicio, xl en la sala), las ofrece el menú
+    de la cabecera: nunca hay dos navegaciones visibles a la vez. Ambas marcan la vista actual."""
     html = client.get(url).text
     header = html[html.index("<header"):html.index("</header>")]
-    marked = re.findall(r'aria-current="page"[^>]*>.*?<span>([^<]+)</span>', header, re.S)
-    # Escritorio y menú móvil: el mismo destino marcado en ambos
-    assert marked == [current_label, current_label]
+    menu_button = re.search(r'<button[^>]*aria-controls="mobile-nav"', header).group(0)
+    assert menu_hidden in menu_button
+    marked = lambda part: re.findall(r'aria-current="page"[^>]*>.*?<span>([^<]+)</span>', part, re.S)
+    assert marked(header) == [current_label]  # solo el menú: la cabecera ya no tiene selector de vistas
+
+    sidebar = _projects_sidebar(html)
+    nav = re.search(r'<nav aria-label="Navegación principal" class="([^"]+)"', sidebar)
+    assert nav and {"hidden", sidebar_nav} <= set(nav.group(1).split())
+    assert marked(sidebar) == [current_label]
 
 
 def test_projects_sidebar_rows_and_delete_confirmation(client: TestClient, separate_and_wait) -> None:

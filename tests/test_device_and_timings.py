@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from backend.audio_service import AudioService, resolve_device
-from backend.config import settings
+from backend.config import PROFILES, ProfileKey, settings
 from backend.storage_manager import StorageManager
 
 
@@ -109,14 +109,17 @@ def test_engine_logs_the_time_breakdown_and_rtf(
     """El log de cada separación dice dónde se va el tiempo (carga, decodificación, inferencia, codificación)
     y el RTF (segundos de proceso por segundo de audio), no solo el total."""
     service = AudioService(storage_manager=StorageManager(storage_dir=tmp_path))
-    monkeypatch.setattr(AudioService, "_get_separator", classmethod(lambda cls: _TimedSeparator()))
-    monkeypatch.setattr(AudioService, "_segment_samples", classmethod(lambda cls, sep: 100))
+    monkeypatch.setattr(AudioService, "_get_separator", classmethod(lambda cls, profile=None: _TimedSeparator()))
+    monkeypatch.setattr(AudioService, "_segment_samples", staticmethod(lambda sep, profile: 100))
     (tmp_path / "stems").mkdir()
 
     with caplog.at_level(logging.INFO, logger="backend.audio_service"):
-        duration = service._run_demucs_engine("sesion", tmp_path / "original.mp3", tmp_path / "stems")
+        duration, seconds = service._run_demucs_engine(
+            "sesion", tmp_path / "original.mp3", tmp_path / "stems", PROFILES[ProfileKey.FAST]
+        )
 
     assert duration == pytest.approx(2.0)
+    assert seconds >= 0.1  # decodificación + inferencia + codificación, sin la carga del modelo
     match = re.search(
         r"carga del modelo (\d+\.\d+)s, decodificación (\d+\.\d+)s, inferencia (\d+\.\d+)s, "
         r"codificación (\d+\.\d+)s, total (\d+\.\d+)s; audio 2\.0s, RTF (\d+\.\d+) \(cpu, \d+ hilos\)",

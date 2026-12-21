@@ -21,9 +21,10 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from backend.config import settings
+from backend.config import PROFILES, ProfileKey, SeparationProfile, settings
 from backend.errors import humanize_error
 from backend.jobs import CancelOutcome, separation_queue
+from backend.model_cache import weights_cached
 from backend.progress import SEPARATING_SHARE, Phase, demucs_fraction, progress_registry
 from backend.schemas import SessionResponse, SessionStatus, StemsInfo
 from backend.storage_manager import SessionNotFoundError, StorageError, StorageManager
@@ -93,13 +94,17 @@ class AudioService:
     def __init__(self, storage_manager: StorageManager) -> None:
         self.storage = storage_manager
 
-    def enqueue_separation(self, session_id: str) -> SessionResponse:
+    def enqueue_separation(self, session_id: str, profile: Optional[ProfileKey] = None) -> SessionResponse:
         """Punto de entrada de POST /separate: resuelve al instante lo que se puede y encola el resto.
 
-        - Ya separada, o duplicada por SHA-256 de otra ya separada: retorna esa sesión (READY).
+        - Ya separada, o duplicada por SHA-256 de otra ya separada con el mismo perfil: retorna esa
+          sesión (READY).
         - Ya en la cola o en curso: retorna su estado actual, sin encolarla dos veces.
         - En otro caso: la marca QUEUED, la encola y la retorna.
+        `profile` (None = el que ya tiene la sesión) solo se aplica a una sesión que está por separar.
         """
+        if not separation_queue.is_pending(session_id):
+            self._choose_profile(session_id, profile)
         finished = self._resolve_without_separating(session_id)
         if finished is not None:
             return finished
@@ -152,12 +157,23 @@ class AudioService:
             # Ya registrado con su traza y guardado en la sesión: que el worker no lo repita
             pass
 
-    def separate_tracks(self, session_id: str) -> SessionResponse:
+    def separate_tracks(self, session_id: str, profile: Optional[ProfileKey] = None) -> SessionResponse:
         """Separación síncrona completa: reutiliza la caché SHA-256 o separa en este mismo hilo."""
+        self._choose_profile(session_id, profile)
         finished = self._resolve_without_separating(session_id)
         if finished is not None:
             return finished
         return self._run_separation(session_id)
+
+    def _choose_profile(self, session_id: str, profile: Optional[ProfileKey]) -> None:
+        """Una sesión ya separada conserva su perfil: sus pistas son de ese perfil."""
+        if profile is None:
+            return
+        session = self.storage.get_session(session_id)
+        if session.profile is not profile and not (
+            session.status == SessionStatus.READY and self.storage.has_complete_stems(session_id)
+        ):
+            self.storage.repository.set_profile(session_id, profile)
 
     def _input_audio(self, session: SessionResponse) -> Path:
         input_audio = (
@@ -179,8 +195,8 @@ class AudioService:
         if session.status == SessionStatus.READY and self.storage.has_complete_stems(session_id):
             return session
 
-        # 1. Deduplicación instantánea por SHA-256: si esta misma canción ya fue separada antes,
-        # se devuelve la sesión existente (con OTRO session_id) y se descarta la recién subida.
+        # 1. Deduplicación instantánea por SHA-256: si esta misma canción ya fue separada antes con
+        # el mismo perfil, se devuelve la sesión existente (con OTRO session_id) y se descarta la recién subida.
         existing_session = self.storage.reuse_existing_session(session_id)
         if existing_session is not None:
             logger.info(
@@ -193,6 +209,7 @@ class AudioService:
     def _run_separation(self, session_id: str) -> SessionResponse:
         """Separa la sesión con Demucs (o el modo simulado) y publica sus 4 stems."""
         session = self.storage.get_session(session_id)
+        profile = PROFILES[session.profile]
         session_dir = self.storage.storage_dir / session_id
 
         # 2. Marcar estado como PROCESSING e iniciar separación. El contador de intentos permite,
@@ -201,7 +218,7 @@ class AudioService:
         self.storage.repository.increment_attempts(session_id)
         logger.info(
             f"Iniciando separación para {session_id} "
-            f"(Modelo: {settings.demucs_model} | Mock: {settings.mock_demucs})"
+            f"(perfil {profile.key.value}: {profile.model} | Mock: {settings.mock_demucs})"
         )
 
         # Las pistas se escriben en stems.tmp/ y solo se publican en stems/ si las 4 están completas:
@@ -215,11 +232,13 @@ class AudioService:
             self._raise_if_cancelled(session_id)
             shutil.rmtree(tmp_dir, ignore_errors=True)  # restos de un intento anterior
             tmp_dir.mkdir(parents=True)
-            duration_seconds: Optional[float] = None
+            duration_seconds = separation_seconds = None
             if settings.mock_demucs:
                 self._run_mock_separation(session_id, tmp_dir)
             else:
-                duration_seconds = self._run_demucs_engine(session_id, input_audio, tmp_dir)
+                duration_seconds, separation_seconds = self._run_demucs_engine(
+                    session_id, input_audio, tmp_dir, profile
+                )
             # Último punto de control: una cancelación pedida durante la codificación MP3 (donde
             # Demucs ya no llama al callback) también se respeta, antes de publicar nada
             self._raise_if_cancelled(session_id)
@@ -230,6 +249,7 @@ class AudioService:
                 status=SessionStatus.READY,
                 stems=StemsInfo.for_session(session_id),
                 duration_seconds=duration_seconds,
+                separation_seconds=separation_seconds,
             )
             logger.info(f"Separación completada exitosamente para la sesión {session_id}")
             return updated_session
@@ -424,8 +444,8 @@ class AudioService:
 
     @classmethod
     def is_model_loaded(cls) -> bool:
-        """True si el modelo configurado ya está cargado en memoria (la próxima separación no lo carga)."""
-        return settings.demucs_model in cls._separator_cache
+        """True si el modelo del perfil por defecto ya está en memoria (la próxima separación no lo carga)."""
+        return PROFILES[settings.default_profile].model in cls._separator_cache
 
     @classmethod
     def preload_model(cls) -> None:
@@ -438,13 +458,14 @@ class AudioService:
             import torch
 
             t0 = time.perf_counter()
+            model_name = PROFILES[settings.default_profile].model
             separator = cls._get_separator()
             t1 = time.perf_counter()
             # La primera inferencia de PyTorch reserva memoria y elige kernels: se paga aquí, con silencio
             # Si una separación ya ocupa el modelo (p. ej. reencolada al arrancar), ella misma lo calienta:
             # esperar a que termine solo retrasaría una pasada de silencio que ya no aporta nada
             if not cls._inference_lock.acquire(blocking=False):
-                logger.info(f"Modelo {settings.demucs_model} precargado en {t1 - t0:.2f}s (calentamiento omitido: ya hay una separación en curso)")
+                logger.info(f"Modelo {model_name} precargado en {t1 - t0:.2f}s (calentamiento omitido: ya hay una separación en curso)")
                 return
             try:  # con el lock: ningún callback de sesión activo durante el calentamiento
                 silence = torch.zeros((separator.audio_channels, separator.samplerate), dtype=torch.float32)
@@ -453,32 +474,38 @@ class AudioService:
                 cls._inference_lock.release()
             t2 = time.perf_counter()
             logger.info(
-                f"Modelo {settings.demucs_model} precargado: carga {t1 - t0:.2f}s | calentamiento {t2 - t1:.2f}s"
+                f"Modelo {model_name} precargado: carga {t1 - t0:.2f}s | calentamiento {t2 - t1:.2f}s"
             )
         except Exception:
-            logger.exception(f"No se pudo precargar el modelo {settings.demucs_model}; se cargará al separar.")
-
-    @staticmethod
-    def _effective_segment() -> Optional[int]:
-        """Segmento (s) que se pasa a Demucs; None = el de cada modelo."""
-        return settings.demucs_segment if settings.demucs_model == "hdemucs_mmi" else None
+            logger.exception(f"No se pudo precargar el modelo del perfil {settings.default_profile.value}; se cargará al separar.")
 
     @classmethod
-    def _segment_samples(cls, separator: Any) -> int:
+    def _shifts(cls, profile: SeparationProfile) -> int:
+        """Pasadas desplazadas: multiplican el tiempo, así que en CPU nunca ("Don't use it unless you have a GPU")."""
+        return profile.gpu_shifts if cls._device == "cuda" else 0
+
+    @staticmethod
+    def _segment_samples(separator: Any, profile: SeparationProfile) -> int:
         """Longitud en muestras de cada segmento que procesa Demucs (para el evento "end" del callback).
 
         Mismo criterio que demucs.apply.apply_model: el segment pasado al Separator o, si es None, el
         del modelo. Los modelos preentrenados en bolsa comparten segment; si difirieran, se toma el menor.
         """
-        segment = cls._effective_segment()
+        segment = profile.segment
         if segment is None:
             sub_models = getattr(separator.model, "models", [separator.model])
             segment = min(float(m.segment) for m in sub_models)
         return int(separator.samplerate * segment)
 
     @classmethod
-    def _get_separator(cls) -> Any:
-        """Carga, optimiza y mantiene en caché el modelo Demucs en memoria."""
+    def _get_separator(cls, profile: Optional[SeparationProfile] = None) -> Any:
+        """Carga, optimiza y mantiene en caché el modelo Demucs del perfil (None = el perfil por defecto).
+
+        La caché guarda como máximo 2 modelos: el del perfil por defecto (precargado al arrancar) y el
+        último usado. Cada uno ocupa entre 85 y 340 MB solo de pesos, y en una máquina con poca RAM
+        tener los tres cargados a la vez podría dejar a la separación sin memoria.
+        """
+        profile = profile or PROFILES[settings.default_profile]
         import torch
         from demucs.api import Separator
 
@@ -487,29 +514,37 @@ class AudioService:
         with cls._separator_lock:
             torch.set_flush_denormal(True)
             torch.set_num_threads(settings.demucs_torch_threads)
-            model_name = settings.demucs_model
-            effective_segment = cls._effective_segment()
+            model_name = profile.model
             separator: Optional[Any] = cls._separator_cache.get(model_name)
 
             if separator is None:
                 import huggingface_hub.constants
 
                 device = resolve_device(settings.demucs_device, torch.cuda.is_available())
+                cls._device = device
                 options = dict(
                     model=model_name,
                     device=device,
-                    shifts=settings.demucs_shifts,
-                    overlap=settings.demucs_overlap,
-                    segment=effective_segment,
+                    shifts=cls._shifts(profile),
+                    overlap=profile.overlap,
+                    segment=profile.segment,
                     jobs=settings.demucs_jobs,
                     progress=False,
                 )
+                # Sin red solo si los pesos ya están en disco: así no hay consultas ni reintentos de
+                # huggingface_hub. Si faltan, con red desde el principio: con HF_HUB_OFFLINE, Hugging Face
+                # fallaría y Demucs los descargaría igualmente de su repositorio antiguo (dl.fbaipublicfiles.com)
+                cached = weights_cached(model_name)
+                if not cached:
+                    logger.info(f"Descargando el modelo {model_name} (primera vez que se usa)")
                 prev_offline = huggingface_hub.constants.HF_HUB_OFFLINE
                 try:
-                    huggingface_hub.constants.HF_HUB_OFFLINE = True
+                    huggingface_hub.constants.HF_HUB_OFFLINE = cached
                     separator = Separator(**options)
                 except Exception:
-                    huggingface_hub.constants.HF_HUB_OFFLINE = False
+                    if not cached:
+                        raise
+                    huggingface_hub.constants.HF_HUB_OFFLINE = False  # caché incompleta o dañada
                     separator = Separator(**options)
                 finally:
                     huggingface_hub.constants.HF_HUB_OFFLINE = prev_offline
@@ -517,16 +552,22 @@ class AudioService:
                 # Reescrituras de capas para OneDNN: solo aceleran en CPU
                 if device == "cpu":
                     cls._optimize_loaded_model(separator.model)
-                cls._device = device
-                logger.info(f"Modelo {model_name} cargado en {device}")
+                logger.info(
+                    f"Modelo {model_name} cargado en {device}; {settings.demucs_torch_threads} hilos de PyTorch "
+                    f"({settings.demucs_torch_threads_reason})"
+                )
                 hooked = cls._install_cancel_hooks(separator.model)
                 logger.info(f"Cancelación vigilada en {hooked} capas del modelo {model_name}")
+                keep = {PROFILES[settings.default_profile].model, model_name}
+                for cached in [name for name in cls._separator_cache if name not in keep]:
+                    del cls._separator_cache[cached]
+                    logger.info(f"Modelo {cached} liberado de la memoria (se guardan como máximo 2)")
                 cls._separator_cache[model_name] = separator
             else:
                 separator.update_parameter(
-                    shifts=settings.demucs_shifts,
-                    overlap=settings.demucs_overlap,
-                    segment=effective_segment,
+                    shifts=cls._shifts(profile),
+                    overlap=profile.overlap,
+                    segment=profile.segment,
                     jobs=settings.demucs_jobs,
                     progress=False,
                 )
@@ -545,19 +586,25 @@ class AudioService:
         peak = max(float(sources[name].abs().max()) for name in stem_names)
         return 1.0 / max(1.01 * peak, 1.0)
 
-    def _run_demucs_engine(self, session_id: str, input_file: Path, stems_dir: Path) -> float:
+    def _run_demucs_engine(
+        self, session_id: str, input_file: Path, stems_dir: Path, profile: SeparationProfile
+    ) -> tuple[float, float]:
         """Ejecuta la separación neuronal en memoria y codifica los 4 stems MP3 en paralelo.
         Publica el avance en progress_registry (inferencia 0–90 %, codificación 90–100 %).
-        Retorna la duración real del audio en segundos.
+        Retorna la duración real del audio y los segundos que tardó la separación (sin la espera en
+        la cola ni la carga del modelo: lo que se usa para estimar cuánto tardará la próxima).
         """
         import torch
         from demucs.audio import encode_mp3
 
         t0 = time.perf_counter()
         try:
-            separator = self._get_separator()
+            if profile.model not in self._separator_cache and not weights_cached(profile.model):
+                progress_registry.set(session_id, 0.0, Phase.DOWNLOADING)
+            separator = self._get_separator(profile)
             t_loaded = time.perf_counter()  # ≈ 0 salvo la primera vez (el modelo queda en caché)
-            segment_samples = self._segment_samples(separator)
+            segment_samples = self._segment_samples(separator, profile)
+            shifts = self._shifts(profile)
             # Demucs decodifica el archivo y luego empieza a inferir: su primer evento separa ambas fases
             first_event: list[float] = []
 
@@ -565,7 +612,7 @@ class AudioService:
                 if not first_event:
                     first_event.append(time.perf_counter())
                 self._raise_if_cancelled(session_id)  # Demucs lo llama al empezar y al terminar cada segmento
-                fraction = demucs_fraction(info, settings.demucs_shifts, segment_samples)
+                fraction = demucs_fraction(info, shifts, segment_samples)
                 progress_registry.set(session_id, SEPARATING_SHARE * fraction, Phase.SEPARATING)
 
             progress_registry.set(session_id, 0.0, Phase.QUEUED)
@@ -604,8 +651,8 @@ class AudioService:
                 wav_tensor,
                 out_path,
                 samplerate=separator.samplerate,
-                bitrate=settings.demucs_mp3_bitrate,
-                quality=settings.demucs_mp3_preset,
+                bitrate=profile.mp3_bitrate,
+                quality=profile.mp3_preset,
                 verbose=False,
             )
             if not out_path.is_file():
@@ -626,9 +673,9 @@ class AudioService:
         t_inference = first_event[0] if first_event else t_started
         total = t_end - t0
         logger.info(
-            f"Tiempos de {session_id} ({settings.demucs_model}): carga del modelo {t_loaded - t0:.2f}s, "
+            f"Tiempos de {session_id} ({profile.key.value}: {profile.model}): carga del modelo {t_loaded - t0:.2f}s, "
             f"decodificación {t_inference - t_started:.2f}s, inferencia {t_separated - t_inference:.2f}s, "
             f"codificación {t_end - t_encoding:.2f}s, total {total:.2f}s; audio {duration:.1f}s, "
             f"RTF {total / max(duration, 1e-9):.2f} ({AudioService._device}, {torch.get_num_threads()} hilos)"
         )
-        return duration
+        return duration, t_end - t_started

@@ -5,6 +5,7 @@
    Estilo: barra lateral de GNOME Settings: cabecera fija (no plegable), filas planas alineadas a una
    misma columna (la seleccionada, sombreada) y, para borrar, un <dialog> nativo en lugar de confirm().
    ============================================================ #}
+{% from "components/nav_items.html" import nav_items %}
 {% set current_session_id = active_session_id | default(none) %}
 {% set project_count = user_sessions | length %}
 {# Tamaños en español: coma decimal, sin «,0» de relleno y «bytes» en minúscula (1,2 GB; 476 GB; 0 bytes) #}
@@ -12,16 +13,19 @@
 {# Mismo ancho y filas en ambas páginas; solo cambia DESDE QUÉ ANCHO va al lado (en la sala, desde 1280 px,
    porque la consola multitrack necesita el ancho). Por debajo, el panel va DESPUÉS del contenido: la tarea
    de la página (subir o ensayar) primero, y la lista, sin plegar, no la empuja fuera de la pantalla. #}
+{# Las vistas (Inicio, Sala de ensayo) encabezan la barra lateral solo cuando está al lado del contenido; antes, las
+   ofrece el menú de la cabecera (navbar.html), con el mismo punto de corte. #}
 {% if active_tab == 'practice' %}
+  {% set nav_visibility = 'hidden xl:flex' %}
   {% set aside_layout = 'order-last xl:order-first border-t xl:border-t-0 xl:border-r xl:w-80 xl:shrink-0 xl:h-[calc(100vh-3.5rem)] xl:sticky xl:top-0 xl:self-start xl:overflow-y-auto' %}
 {% else %}
+  {% set nav_visibility = 'hidden lg:flex' %}
   {% set aside_layout = 'order-last lg:order-first border-t lg:border-t-0 lg:border-r lg:w-72 xl:w-80 lg:shrink-0 lg:h-[calc(100vh-3.5rem)] lg:sticky lg:top-0 lg:self-start lg:overflow-y-auto' %}
 {% endif %}
 <aside id="projects-panel" aria-label="Mis proyectos"
     class="w-full flex flex-col bg-sidebar border-ink/10 px-3 pb-4 {{ aside_layout }}"
     x-data="{
         query: '',
-        searching: false,
         visible: {{ project_count }},
         // Proyecto que se va a borrar (lo rellena askDelete desde el botón de su fila)
         target: { id: '', name: '', active: false },
@@ -39,10 +43,7 @@
             });
             this.visible = shown;
         },
-        // La lupa despliega el buscador; al plegarlo se vacía y vuelve la lista completa
-        toggleSearch() {
-            this.searching = !this.searching;
-            if (this.searching) { this.$nextTick(() => this.$refs.search.focus()); return; }
+        clearSearch() {
             this.query = '';
             this.filter();
         },
@@ -70,57 +71,46 @@
         },
     }">
 
-    <!-- Cabecera fija (se queda arriba al desplazar): buscador y, debajo, título. Todo en la columna de las
+    <!-- Cabecera fija (se queda arriba al desplazar): vistas y buscador. Todo en la columna de las
          filas: lupa, icono y monogramas comparten eje (w-10), y título y nombres empiezan a la misma altura. -->
-    <header class="sticky top-0 z-10 -mx-3 px-3 pt-6 pb-3 bg-sidebar">
-        <!-- Buscador en píldora (como en GNOME): plegado es solo la lupa; al pulsarla se despliega a todo el ancho.
-             Siempre presente; sin proyectos, desactivado. -->
-        <div class="ml-2 h-9 rounded-full bg-ink/[0.07] overflow-hidden flex transition-[width] duration-200 motion-reduce:transition-none"
-            :class="searching ? 'w-[calc(100%-0.5rem)]' : 'w-10'">
-            <button type="button" x-ref="searchToggle" @click="toggleSearch()" {% if not project_count %}disabled{% endif %}
-                :aria-expanded="searching" aria-controls="projects-search" aria-label="Buscar en mis proyectos" title="Buscar"
-                class="w-10 shrink-0 grid place-items-center rounded-full text-ink-2 enabled:hover:text-ink enabled:cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent-ink">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+    <header class="sticky top-0 z-10 -mx-3 px-3 pt-4 pb-3 bg-sidebar">
+        <!-- Vistas, como las "ubicaciones" de la barra lateral de Archivos de GNOME: filas con el icono en la misma
+             columna que la lupa y los monogramas. Una sola fila seleccionada en todo el panel: con un proyecto
+             abierto se marca su fila (cada proyecto es una sala), no la de Sala de ensayo. -->
+        <nav aria-label="Navegación principal" class="{{ nav_visibility }} pb-5 pt-2 mb-6 border-b border-ink/[0.08]">
+            {% for key, href, label, icon in nav_items %}
+            {% set is_current = active_tab == key and not current_session_id %}
+            <a href="{{ href }}" {% if is_current %}aria-current="page"{% endif %}
+                class="flex items-center h-12 py-2 px-3 rounded-full text-[15px] transition-colors {% if is_current %}bg-ink/20 text-ink font-semibold{% else %}text-ink font-medium hover:bg-ink/5{% endif %}">
+                <span class="w-10 shrink-0 grid place-items-center {% if not is_current %}text-ink-2{% endif %}" aria-hidden="true">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="{{ icon }}" />
+                    </svg>
+                </span>
+                <span>{{ label }}</span>
+            </a>
+            {% endfor %}
+        </nav>
+        <!-- Buscador en píldora (como en GNOME), siempre desplegado: la lupa es solo el icono, en la columna de los
+             iconos de las filas. Sin proyectos, desactivado. Esc borra lo escrito. -->
+        <div class="h-10 rounded-full bg-ink/[0.07] flex items-center has-[:disabled]:opacity-40 focus-within:outline focus-within:outline-2 focus-within:outline-accent-ink">
+            <span class="w-10 shrink-0 grid place-items-center text-ink-2" aria-hidden="true">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                     <circle cx="11" cy="11" r="7" /><path stroke-linecap="round" d="M20 20l-3.5-3.5" />
                 </svg>
-            </button>
-            <!-- Plegado queda invisible: fuera del orden de tabulación y del árbol de accesibilidad -->
+            </span>
             <input type="search" id="projects-search" x-ref="search" x-model="query" @input="filter()"
-                @keydown.escape.prevent="toggleSearch(); $refs.searchToggle.focus()" :class="searching || 'invisible'"
+                @keydown.escape="if (query) { $event.preventDefault(); clearSearch(); }" {% if not project_count %}disabled{% endif %}
                 placeholder="Buscar" aria-label="Buscar en mis proyectos" aria-controls="projects-list" autocomplete="off" spellcheck="false"
-                class="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-2 outline-none [&::-webkit-search-cancel-button]:appearance-none">
+                class="min-w-0 flex-1 h-full bg-transparent text-sm text-ink placeholder:text-ink-2 outline-none disabled:cursor-not-allowed [&::-webkit-search-cancel-button]:appearance-none">
             <!-- Borrar lo escrito (la × nativa del navegador se oculta: en Chromium sale azul y en Firefox no existe) -->
-            <button type="button" x-show="query" x-cloak @click="query = ''; filter(); $refs.search.focus()"
+            <button type="button" x-show="query" x-cloak @click="clearSearch(); $refs.search.focus()"
                 aria-label="Borrar la búsqueda" title="Borrar"
                 class="w-9 shrink-0 grid place-items-center rounded-full text-ink-2 hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-accent-ink">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" d="M7 7l10 10M17 7L7 17" />
                 </svg>
             </button>
-        </div>
-
-        <div class="mt-4 flex items-center gap-3 pl-2">
-            <!-- Icono plano y gris, sin fondo ni borde: una carpeta. Es el mayor de la columna (40 px): los
-                 monogramas (36 px) y el disco del pie no lo superan. -->
-            <svg class="w-10 h-10 shrink-0 text-ink-2" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path opacity=".55" d="M3 6a2 2 0 0 1 2-2h4.17a2 2 0 0 1 1.42.59L12 6h7a2 2 0 0 1 2 2v1H3z" />
-                <path d="M3 9h18v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-            </svg>
-            <div class="min-w-0 flex-1">
-                <h2 class="text-base font-bold leading-5 text-ink truncate">Mis proyectos</h2>
-                <p class="text-[13px] leading-5 text-ink-2 tabular-nums">
-                    {% if project_count == 0 %}Aún no hay canciones{% elif project_count == 1 %}1 canción{% else %}{{ project_count }} canciones{% endif %}
-                </p>
-            </div>
-            {% if active_tab == 'practice' %}
-            <!-- Separar otra canción sin pasar por el menú (en Inicio sobra: la página ya es eso) -->
-            <a href="/" title="Separar una canción" aria-label="Separar una canción"
-                class="w-9 h-9 shrink-0 rounded-lg grid place-items-center text-ink-2 hover:text-ink hover:bg-ink/10 transition-colors">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-                    <path stroke-linecap="round" d="M12 5v14M5 12h14" />
-                </svg>
-            </a>
-            {% endif %}
         </div>
     </header>
 
@@ -139,9 +129,9 @@
                     class="w-9 h-9 mx-0.5 shrink-0 rounded-full grid place-items-center text-[15px] font-semibold {% if is_active %}bg-accent text-white{% else %}bg-ink/10 text-ink-2{% endif %}">{{ initial }}</span>
                 <span class="min-w-0 flex-1">
                     <span class="block truncate text-[15px] leading-5 text-ink {% if is_active %}font-semibold{% else %}font-medium{% endif %}">{{ display_name }}</span>
-                    {% if u_session.duration_seconds %}
-                    <span class="block text-[13px] leading-5 text-ink-2 tabular-nums">{{ '%d:%02d' | format((u_session.duration_seconds // 60) | int, (u_session.duration_seconds % 60) | int) }}</span>
-                    {% endif %}
+                    <span class="block text-[13px] leading-5 text-ink-2 tabular-nums">
+                        {%- if u_session.duration_seconds %}{{ '%d:%02d' | format((u_session.duration_seconds // 60) | int, (u_session.duration_seconds % 60) | int) }} · {% endif -%}
+                        {{ profile_labels[u_session.profile.value] }}</span>
                 </span>
             </a>
             {# Sin separador junto a la fila seleccionada: su fondo ya la delimita #}

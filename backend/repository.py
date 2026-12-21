@@ -7,11 +7,13 @@ Responsabilidad:
   con Demucs canciones que ya fueron separadas previamente.
 """
 import sqlite3
+import statistics
 import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, Optional
 
+from backend.config import ProfileKey
 from backend.schemas import SessionResponse, SessionStatus, StemsInfo
 
 
@@ -46,6 +48,12 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
     ("ALTER TABLE sessions ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",),
     # v4: código estable del error (backend/errors.py), junto a su mensaje para el usuario
     ("ALTER TABLE sessions ADD COLUMN error_code TEXT",),
+    # v5: perfil de calidad (las sesiones anteriores se separaron con el que hoy es "fast") y segundos
+    # que tardó la última separación, para estimar cuánto tardará la próxima en esta máquina
+    (
+        "ALTER TABLE sessions ADD COLUMN profile TEXT NOT NULL DEFAULT 'fast'",
+        "ALTER TABLE sessions ADD COLUMN separation_seconds REAL",
+    ),
 )
 
 
@@ -94,8 +102,8 @@ class SessionRepository:
                 INSERT INTO sessions (
                     session_id, original_filename, file_hash, status,
                     vocals_url, drums_url, bass_url, other_url,
-                    error_message, duration_seconds, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    error_message, duration_seconds, profile, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session.session_id,
@@ -108,6 +116,7 @@ class SessionRepository:
                     session.stems.other,
                     session.error_message,
                     session.duration_seconds,
+                    session.profile.value,
                     now,
                     now,
                 ),
@@ -142,18 +151,47 @@ class SessionRepository:
             ).fetchone()
         return row["file_hash"] if row and row["file_hash"] else None
 
-    def find_ready_by_hash(self, file_hash: str, exclude_session_id: str) -> list[str]:
-        """Retorna los IDs de sesiones en estado READY que comparten el mismo hash SHA-256."""
+    def find_ready_by_hash(self, file_hash: str, profile: ProfileKey, exclude_session_id: str) -> list[str]:
+        """IDs de las sesiones READY con el mismo audio (hash SHA-256) separado con el mismo perfil."""
         with self._connect() as conn:
             rows = conn.execute(
                 """
                 SELECT session_id FROM sessions
-                WHERE file_hash = ? AND status = ? AND session_id != ?
+                WHERE file_hash = ? AND profile = ? AND status = ? AND session_id != ?
                 ORDER BY updated_at DESC
                 """,
-                (file_hash, SessionStatus.READY.value, exclude_session_id),
+                (file_hash, profile.value, SessionStatus.READY.value, exclude_session_id),
             ).fetchall()
         return [r["session_id"] for r in rows]
+
+    def set_profile(self, session_id: str, profile: ProfileKey) -> None:
+        """Fija el perfil con el que se separará la sesión, sin tocar updated_at (orden de la cola)."""
+        with self._connect() as conn:
+            conn.execute("UPDATE sessions SET profile = ? WHERE session_id = ?", (profile.value, session_id))
+
+    def measured_rtf(self, samples: int = 5) -> dict[ProfileKey, float]:
+        """Mediana del RTF (segundos de separación ÷ segundos de audio) de las últimas `samples`
+        separaciones de cada perfil. La mediana descarta una separación atípica (la máquina ocupada
+        con otra cosa, o la primera, que además carga el modelo)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT profile, separation_seconds / duration_seconds AS rtf FROM (
+                    SELECT profile, separation_seconds, duration_seconds,
+                           ROW_NUMBER() OVER (PARTITION BY profile ORDER BY updated_at DESC) AS n
+                    FROM sessions
+                    WHERE separation_seconds > 0 AND duration_seconds > 0
+                ) WHERE n <= ?
+                """,
+                (samples,),
+            ).fetchall()
+        by_profile: dict[ProfileKey, list[float]] = {}
+        for row in rows:
+            try:
+                by_profile.setdefault(ProfileKey(row["profile"]), []).append(row["rtf"])
+            except ValueError:
+                continue  # perfil que ya no existe
+        return {profile: statistics.median(values) for profile, values in by_profile.items()}
 
     def update(
         self,
@@ -163,6 +201,7 @@ class SessionRepository:
         error_message: Optional[str] = None,
         duration_seconds: Optional[float] = None,
         error_code: Optional[str] = None,
+        separation_seconds: Optional[float] = None,
     ) -> Optional[SessionResponse]:
         """Actualiza el estado, rutas de stems, error o duración de una sesión.
         Los campos opcionales en None conservan su valor actual. El error (mensaje y código) solo
@@ -193,6 +232,7 @@ class SessionRepository:
                     error_message = ?,
                     error_code = ?,
                     duration_seconds = ?,
+                    separation_seconds = COALESCE(?, separation_seconds),
                     updated_at = ?
                 WHERE session_id = ?
                 """,
@@ -205,6 +245,7 @@ class SessionRepository:
                     new_error,
                     new_code,
                     new_duration,
+                    separation_seconds,
                     time.time(),
                     session_id,
                 ),
@@ -260,5 +301,6 @@ class SessionRepository:
             error_message=row["error_message"],
             error_code=row["error_code"],
             duration_seconds=row["duration_seconds"],
+            profile=ProfileKey(row["profile"]),
         )
 

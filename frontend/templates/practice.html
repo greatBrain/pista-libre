@@ -23,7 +23,37 @@
 
     <div class="grid items-center gap-x-4 gap-y-3 grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'title_download'_'transport_volume']
         lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] lg:[grid-template-areas:'title_transport_volume_download'] lg:gap-x-6">
-        <h1 class="[grid-area:title] min-w-0 text-2xl lg:text-[1.75rem] font-bold tracking-[-0.02em] text-ink truncate" title="{{ song_info.title }}">{{ song_info.title }}</h1>
+        <div class="[grid-area:title] min-w-0 flex items-center gap-3 max-sm:relative">
+            <h1 class="min-w-0 text-2xl lg:text-[1.75rem] font-bold tracking-[-0.02em] text-ink truncate" title="{{ song_info.title }}">{{ song_info.title }}</h1>
+            {# En móvil el menú se ancla a la fila del título (no al botón): así cabe en la pantalla #}
+            {# Calidad con la que se separó. Otra calidad no sustituye a esta: se separa como un proyecto nuevo y
+               las dos versiones quedan en Mis proyectos. Al pedirla, el Inicio muestra su progreso. #}
+            {% set current_profile = separation_profiles | selectattr('key', 'equalto', song_info.profile) | first %}
+            <!-- Opcion para re separar la cancion -->
+            <!-- <div x-data="reseparateMenu('{{ song_info.id }}', {{ song_info.duration_seconds or 0 }})" class="sm:relative shrink-0"
+                @keydown.escape="open = false">
+                <button type="button" @click="open = !open" :aria-expanded="open" aria-controls="quality-menu"
+                    title="Calidad de la separación"
+                    class="h-8 pl-3 pr-2 rounded-full bg-ink/10 hover:bg-ink/15 text-[13px] font-semibold text-ink flex items-center gap-1 transition-colors cursor-pointer">
+                    <span>{{ current_profile.label }}</span>
+                    <svg class="w-4 h-4 text-ink-2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6" />
+                    </svg>
+                </button>
+                <div id="quality-menu" x-show="open" x-cloak @click.outside="open = false"
+                    class="absolute left-0 top-full mt-2 z-30 w-[22rem] max-w-[calc(100vw-2rem)] rounded-xl bg-card shadow-raised p-1.5">
+                    <p class="px-3 pt-2 pb-1.5 text-[13px] text-ink-2">Separada en calidad {{ current_profile.label }}. Otra calidad crea un proyecto nuevo:</p>
+                    {% for option in separation_profiles if option.key != song_info.profile %}
+                    <button type="button" @click="separateAs('{{ option.key }}')" :disabled="busy"
+                        class="w-full h-11 px-3 rounded-lg flex items-center justify-between gap-3 text-left text-sm font-medium text-ink enabled:hover:bg-ink/[0.07] enabled:cursor-pointer disabled:opacity-50">
+                        <span class="whitespace-nowrap">Separar en {{ option.label }}</span>
+                        <span class="text-xs font-normal text-ink-2 tabular-nums whitespace-nowrap" x-text="formatEstimate(duration, {{ option | tojson | forceescape }})"></span>
+                    </button>
+                    {% endfor %}
+                    <p x-show="error" x-text="error" role="alert" class="px-3 py-2 text-[13px] text-rose-600 dark:text-rose-400"></p>
+                </div>
+            </div> -->
+        </div>
         {% include "components/player_bar.html" %}
         <a href="/download/stems-completos.zip?session={{ song_info.id }}" download
             class="[grid-area:download] justify-self-end shrink-0 h-10 px-4 rounded-full bg-ink/10 hover:bg-ink/15 text-sm font-semibold text-ink flex items-center gap-2 transition-colors"

@@ -12,6 +12,7 @@ Markdown con el RTF (segundos de proceso ÷ segundos de audio): por debajo de 1,
 """
 
 import argparse
+import dataclasses
 import sys
 import tempfile
 import time
@@ -28,6 +29,16 @@ def clip_bounds(total: int, samplerate: int, seconds: float) -> tuple[int, int]:
         return 0, total
     start = (total - length) // 2
     return start, start + length
+
+
+def bench_profile(model: str, overlap: float):
+    """Perfil de la app que usa ese modelo (mismo segment y MP3), con el overlap pedido. Un modelo que no
+    usa ningún perfil se mide como los Transformer: con el segment propio del modelo."""
+    from backend.config import PROFILES, ProfileKey
+
+    by_model = {profile.model: profile for profile in PROFILES.values()}
+    base = by_model.get(model) or dataclasses.replace(PROFILES[ProfileKey.BALANCED], model=model)
+    return dataclasses.replace(base, overlap=overlap)
 
 
 def _log(message: str) -> None:
@@ -52,11 +63,11 @@ def main() -> None:
 
     rows: list[tuple] = []  # (modelo, overlap, hilos, inferencia, decodificación del tramo, codificación, carga)
     for model in args.models:
-        settings.demucs_model = model
-        settings.demucs_overlap, settings.demucs_torch_threads = args.overlaps[0], args.threads[0]
+        profile = bench_profile(model, args.overlaps[0])
+        settings.demucs_torch_threads = args.threads[0]
 
         t0 = time.perf_counter()
-        separator = AudioService._get_separator()
+        separator = AudioService._get_separator(profile)
         load_s = time.perf_counter() - t0
 
         # separate_audio_file es separate_tensor(_load_audio(archivo)); aquí se separan para poder recortar
@@ -78,8 +89,9 @@ def main() -> None:
         sources, timings = None, []
         for overlap in args.overlaps:
             for threads in args.threads:
-                settings.demucs_overlap, settings.demucs_torch_threads = overlap, threads
-                separator = AudioService._get_separator()  # aplica overlap y hilos al modelo ya cargado
+                settings.demucs_torch_threads = threads
+                # Aplica overlap y hilos al modelo ya cargado
+                separator = AudioService._get_separator(bench_profile(model, overlap))
                 passes = []
                 for _ in range(max(1, args.repeats)):  # el mínimo es la medida con menos interferencias del sistema
                     t0 = time.perf_counter()
@@ -97,7 +109,7 @@ def main() -> None:
         with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(
                 lambda name: encode_mp3(sources[name] * gain, Path(tmp) / f"{name}.mp3", samplerate=sr,
-                                        bitrate=settings.demucs_mp3_bitrate, quality=settings.demucs_mp3_preset,
+                                        bitrate=profile.mp3_bitrate, quality=profile.mp3_preset,
                                         verbose=False),
                 AudioService.EXPECTED_STEMS,
             ))

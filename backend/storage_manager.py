@@ -466,9 +466,30 @@ class StorageManager:
             original_filename=safe_name,
             status=SessionStatus.PENDING,
             stems=StemsInfo(),
+            profile=settings.default_profile,
         )
 
         return self.repository.create(session)
+
+    def copy_session(self, session_id: str) -> SessionResponse:
+        """Sesión nueva (PENDING) con una copia del audio original de otra, para separarla con otro perfil.
+
+        Cada sesión es dueña de su carpeta: borrar una versión no puede dejar a la otra sin original.
+        El audio ya se validó al subirlo; su hash (el mismo) se calcula al encolarla, en
+        reuse_existing_session. Si la copia falla, la sesión nueva se borra.
+        """
+        source = self.get_session(session_id)
+        original = self.find_original_audio(session_id)
+        if original is None:
+            raise StorageError(f"La sesión {session_id} no tiene su audio original en disco")
+        self.ensure_free_disk_space()
+        copy = self.create_session(source.original_filename)
+        try:
+            shutil.copyfile(original, self.storage_dir / copy.session_id / original.name)
+        except OSError as exc:
+            self.delete_session(copy.session_id)
+            raise StorageError(f"No se pudo copiar el audio original: {exc}") from exc
+        return copy
 
     def save_upload_file(self, session_id: str, upload_file: UploadFile) -> Path:
         """Escribe el archivo en disco por bloques (streaming) y calcula su SHA-256 al vuelo.
@@ -543,6 +564,7 @@ class StorageManager:
         error_message: Optional[str] = None,
         duration_seconds: Optional[float] = None,
         error_code: Optional[str] = None,
+        separation_seconds: Optional[float] = None,
     ) -> SessionResponse:
         """Actualiza el estado de la sesión en SQLite de forma atómica (el error, solo en ERROR)."""
         self.get_session(session_id)
@@ -553,6 +575,7 @@ class StorageManager:
             error_message=error_message,
             duration_seconds=duration_seconds,
             error_code=error_code,
+            separation_seconds=separation_seconds,
         )
         if updated is None:
             raise SessionNotFoundError(f"Sesión no encontrada: {session_id}")
@@ -583,13 +606,14 @@ class StorageManager:
         self.repository.delete(session_id)
 
     def reuse_existing_session(self, session_id: str) -> Optional[SessionResponse]:
-        """Deduplicación por SHA-256: si otra sesión READY ya separó exactamente el mismo audio,
-        se devuelve ESA sesión y se descarta la recién subida (carpeta y registro).
+        """Deduplicación por SHA-256 y perfil: si otra sesión READY ya separó exactamente el mismo audio
+        con el mismo perfil de calidad, se devuelve ESA sesión y se descarta la recién subida (carpeta y registro).
 
         Así no se re-ejecuta Demucs, no se duplican ~30 MB de stems en disco y la canción
         aparece una sola vez en "Mis proyectos". La sesión reutilizada se marca como la más
         reciente para que suba al principio de la lista.
 
+        Con otro perfil no hay reutilización: la canción se separa de nuevo y las dos versiones conviven.
         Retorna None si no hay ninguna sesión equivalente con sus 4 stems en disco.
         """
         self._index_existing_disk_sessions()
@@ -604,6 +628,7 @@ class StorageManager:
 
         candidate_ids = self.repository.find_ready_by_hash(
             file_hash=file_hash,
+            profile=self.get_session(session_id).profile,
             exclude_session_id=session_id,
         )
         if not candidate_ids:

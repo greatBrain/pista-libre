@@ -71,11 +71,55 @@ function formatSecondsToMMSS(totalSeconds) {
     return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
+// Separación en curso guardada en el navegador: el Inicio la retoma y muestra su progreso al cargarse
+const PENDING_SEPARATION_KEY = "pistaLibre.pendingSeparation";
+
+// Tiempo estimado de separar una canción con un perfil ({rtf, cached} del servidor). Sin duración no hay
+// estimación. Si el modelo aún no está en disco, la primera vez se suma su descarga, que no se puede estimar
+function formatEstimate(durationSeconds, profile) {
+    if (!durationSeconds) return profile.cached ? "" : "requiere descarga";
+    const minutes = Math.round((durationSeconds * profile.rtf) / 60);
+    const time = minutes < 1 ? "menos de 1 min" : `≈ ${minutes} min`;
+    return profile.cached ? time : `${time} + descarga`;
+}
+
 // Intervalos posibles entre marcas de la regla (s): se usa el menor que deje al menos RULER_MIN_GAP px
 const RULER_STEPS = [5, 10, 15, 30, 60, 120, 300, 600];
 const RULER_MIN_GAP = 72;
 // Teclas de la regla de tiempo: segundos que avanza (o retrocede) cada una
 const RULER_KEY_SECONDS = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5, PageUp: 30, PageDown: -30 };
+
+// Menú "Calidad" de la sala: separa la canción en otro perfil como un proyecto nuevo. Si ya existía esa
+// versión, la abre; si queda en la cola, el Inicio la retoma y muestra su progreso
+window.reseparateMenu = function (sessionId, duration) {
+    return {
+        open: false,
+        busy: false,
+        error: "",
+        duration,
+        async separateAs(profile) {
+            this.busy = true;
+            this.error = "";
+            try {
+                const res = await fetch(`/api/sessions/${sessionId}/reseparate?profile=${encodeURIComponent(profile)}`, { method: "POST" });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.error = data.detail || "No se pudo separar en esa calidad. Vuelve a intentarlo.";
+                } else if (res.status === 202) {
+                    localStorage.setItem(PENDING_SEPARATION_KEY, data.session_id);
+                    window.location.href = "/";
+                    return;
+                } else {
+                    window.location.href = `/practice?session=${encodeURIComponent(data.session_id)}`;
+                    return;
+                }
+            } catch (_) {
+                this.error = "No se pudo conectar con el servidor. Comprueba que Pista Libre sigue en marcha.";
+            }
+            this.busy = false;
+        },
+    };
+};
 
 window.practiceRoom = function () {
     let songConfig = {};

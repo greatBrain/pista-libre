@@ -115,7 +115,7 @@ def test_engine_reports_demucs_progress_and_removes_callback(
 ) -> None:
     storage, service, session_id = _ready_session(tmp_path, monkeypatch)
     separator = CallbackSeparator(session_id)
-    monkeypatch.setattr(AudioService, "_segment_samples", classmethod(lambda cls, sep: 60))
+    monkeypatch.setattr(AudioService, "_segment_samples", staticmethod(lambda sep, profile: 60))
 
     encoding_seen: list[float] = []
     real_report = AudioService._report_encoding
@@ -145,7 +145,7 @@ def test_engine_waits_in_queued_phase_while_another_separation_runs(
 ) -> None:
     storage, service, session_id = _ready_session(tmp_path, monkeypatch)
     separator = CallbackSeparator(session_id)
-    monkeypatch.setattr(AudioService, "_segment_samples", classmethod(lambda cls, sep: 60))
+    monkeypatch.setattr(AudioService, "_segment_samples", staticmethod(lambda sep, profile: 60))
 
     with patch.object(AudioService, "_get_separator", return_value=separator):
         AudioService._inference_lock.acquire()  # otra separación ocupa el modelo

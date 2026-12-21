@@ -245,7 +245,7 @@ def test_cancel_stops_demucs_through_its_callback(
     session_id = session.session_id
 
     separator = BlockingCallbackSeparator()
-    monkeypatch.setattr(AudioService, "_segment_samples", classmethod(lambda cls, sep: 60))
+    monkeypatch.setattr(AudioService, "_segment_samples", staticmethod(lambda sep, profile: 60))
     encoded: list[int] = []
     monkeypatch.setattr(AudioService, "_report_encoding", lambda self, sid, done: encoded.append(done))
 
@@ -346,7 +346,7 @@ def test_engine_clears_the_active_cancel_check_after_separating(
         return real_separate(input_file)
 
     separator.separate_audio_file = spy
-    monkeypatch.setattr(AudioService, "_segment_samples", classmethod(lambda cls, sep: 60))
+    monkeypatch.setattr(AudioService, "_segment_samples", staticmethod(lambda sep, profile: 60))
     monkeypatch.setattr(AudioService, "_report_encoding", lambda self, sid, done: None)
     with patch.object(AudioService, "_get_separator", return_value=separator):
         assert service.separate_tracks(session.session_id).status.value == "ready"

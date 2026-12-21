@@ -55,8 +55,30 @@ pip install torch --index-url https://download.pytorch.org/whl/<cuda-tag>
 Check it with `python -c "import torch; print(torch.cuda.is_available())"` (it must print `True`).
 
 **Low VRAM.** Demucs needs at least 3 GB of GPU memory (about 7 GB with its defaults). With less, lower
-`demucs_segment` in `backend/config.py` (for example to 8). The app applies it to the default model,
-`hdemucs_mmi`; Transformer models such as `htdemucs` keep their own 7.8 s segment. Setting `PYTORCH_NO_CUDA_MEMORY_CACHING=1` also helps with about 2 GB, at the cost of speed.
+the `segment` of the *Fast* profile in `backend/config.py` (for example to 8). Transformer models
+(`htdemucs`, `htdemucs_ft`) always use their own 7.8 s segment. Setting `PYTORCH_NO_CUDA_MEMORY_CACHING=1` also helps with about 2 GB, at the cost of speed.
+
+**Quality profiles.** Before separating, the home page offers three profiles, each with an estimated
+time for the chosen song:
+
+| Profile | Model | Overlap | MP3 | Time on a 4-core laptop CPU |
+|---|---|---|---|---|
+| Fast (default) | `hdemucs_mmi` | 0.02 | 192 kbps | about half the song's length (RTF 0.5) |
+| Balanced | `htdemucs` | 0.1 | 256 kbps | about the song's length (RTF 1.1) |
+| Maximum | `htdemucs_ft` | 0.25 | 320 kbps | about 4.6 times the song's length |
+
+The estimate uses the median speed of the last 5 separations of each profile on this machine, so it
+adapts to the hardware. `DEMUCS_PROFILE=fast|balanced|max` sets the default. A song separated with
+two profiles is kept as two projects; in the practice room, the quality button next to the title
+separates the song again in another profile. The first separation with a profile whose model is not on
+disk downloads it from Hugging Face (*Maximum*: four models, about 336 MB); the page says so while it
+downloads. At most two models stay in memory: the default one and the last one used.
+
+**CPU threads.** The app picks PyTorch's thread count from the CPU at startup: one per *physical* core
+(extra Hyper-Threading/SMT threads do not speed up inference), leaving one core free for the web server
+and MP3 encoding on CPUs with more than 4 physical cores, and at most 16. Set `DEMUCS_TORCH_THREADS` to
+force a number. The choice and its reason are logged when the model loads. The rules live in
+`backend/cpu_threads.py`.
 
 **Measuring.** `python scripts/bench.py path/to/song.mp3` times model load, decoding, inference and MP3
 encoding on this machine and prints the RTF (processing seconds per second of audio) for each model ×
