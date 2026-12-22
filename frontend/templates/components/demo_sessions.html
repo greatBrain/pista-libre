@@ -117,7 +117,7 @@
     {% if user_sessions %}
     <ul id="projects-list" x-ref="list" role="list">
         {% for u_session in user_sessions %}
-        {% set display_name = u_session.original_filename.rsplit('.', 1)[0] | replace('_', ' ') | title %}
+        {% set display_name = project_title(u_session) %}
         {% set initial = (display_name | trim)[:1] | upper or '♪' %}
         {% set is_active = u_session.session_id == current_session_id %}
         <li class="relative group/row" data-search="{{ display_name }}">

@@ -32,6 +32,16 @@ class ErrorCode(str, Enum):
     DISK_FULL = "disk_full"
     INTERRUPTED = "interrupted"
     UNKNOWN = "unknown"
+    # Validación del audio (ya se usaban como texto en storage_manager) y descarga por enlace (paso 12)
+    TOO_LONG = "too_long"
+    TOO_LARGE = "too_large"
+    INVALID_URL = "invalid_url"
+    DRM_PROTECTED = "drm_protected"
+    PLAYLIST = "playlist"
+    LIVE_STREAM = "live_stream"
+    PRIVATE_OR_RESTRICTED = "private_or_restricted"
+    NETWORK = "network"
+    DOWNLOAD_FAILED = "download_failed"
 
 
 MESSAGES: dict[ErrorCode, str] = {
@@ -42,6 +52,17 @@ MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.DISK_FULL: "No queda espacio en disco. Borra proyectos antiguos.",
     ErrorCode.INTERRUPTED: "La separación se interrumpió varias veces. Vuelve a intentarlo.",
     ErrorCode.UNKNOWN: "Algo salió mal al separar. Vuelve a intentarlo.",
+    # Textos por defecto; la validación y la descarga dan uno más concreto cuando lo saben (la duración real)
+    ErrorCode.TOO_LONG: "La canción supera la duración máxima.",
+    ErrorCode.TOO_LARGE: "El audio supera el tamaño máximo.",
+    # Descarga por enlace (paso 12): qué pasó y qué hacer
+    ErrorCode.INVALID_URL: "Esto no parece un enlace. Copia la dirección completa de la canción (empieza por https://).",
+    ErrorCode.DRM_PROTECTED: "Este servicio protege su música con DRM y no se puede descargar. Busca la canción en YouTube o SoundCloud.",
+    ErrorCode.PLAYLIST: "Es una lista de reproducción. Abre una sola canción y copia su enlace.",
+    ErrorCode.LIVE_STREAM: "Es una emisión en directo. Espera a que termine y usa el enlace del vídeo publicado.",
+    ErrorCode.PRIVATE_OR_RESTRICTED: "No se puede descargar: es privado, tiene restricciones (edad, país o suscripción) o ya no está disponible.",
+    ErrorCode.NETWORK: "No se pudo conectar con el sitio. Comprueba tu conexión a internet y vuelve a intentarlo.",
+    ErrorCode.DOWNLOAD_FAILED: "No se pudo descargar desde este sitio. Si se repite, actualiza yt-dlp: los sitios cambian a menudo.",
 }
 
 _MEMORY_MARKERS = ("not enough memory", "out of memory")

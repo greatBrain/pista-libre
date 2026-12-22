@@ -5,6 +5,7 @@ el reemplazo por mocks en las pruebas automatizadas (app.dependency_overrides).
 from fastapi import Depends
 
 from backend.audio_service import AudioService
+from backend.link_import import LinkImportService
 from backend.storage_manager import StorageManager
 
 
@@ -18,3 +19,11 @@ def get_audio_service(
 ) -> AudioService:
     """Provee el servicio de procesamiento de audio inyectando su almacenamiento."""
     return AudioService(storage_manager=storage)
+
+
+def get_link_import_service(
+    storage: StorageManager = Depends(get_storage_manager),
+    audio_service: AudioService = Depends(get_audio_service),
+) -> LinkImportService:
+    """Provee el servicio de sesiones desde un enlace (paso 12)."""
+    return LinkImportService(storage=storage, audio_service=audio_service)

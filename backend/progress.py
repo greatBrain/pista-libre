@@ -14,7 +14,9 @@ from typing import Any, Optional
 
 
 class Phase(str, Enum):
-    QUEUED = "queued"          # esperando a que termine otra separación
+    QUEUED = "queued"          # esperando a que termine otra separación (o, con un enlace, otra descarga)
+    RESOLVING = "resolving"    # enlace: consultando el sitio (título, duración, formato) antes de descargar
+    FETCHING = "fetching"      # enlace: descargando el audio
     DOWNLOADING = "downloading"  # descargando los pesos del modelo (la primera vez que se usa un perfil)
     SEPARATING = "separating"  # inferencia de Demucs
     ENCODING = "encoding"      # codificación de los stems a MP3

@@ -139,7 +139,7 @@ def _parse_seconds(raw: object) -> Optional[float]:
         return None
 
 
-def _format_minutes(seconds: float) -> str:
+def format_minutes(seconds: float) -> str:
     minutes, secs = divmod(int(round(seconds)), 60)
     return f"{minutes}:{secs:02d}"
 
@@ -196,8 +196,8 @@ class StorageManager:
         return hasher.hexdigest()
 
     def _find_original_audio(self, session_dir: Path) -> Optional[Path]:
-        """Localiza el archivo original.<ext> dentro del directorio de una sesión."""
-        for ext in settings.allowed_audio_extensions:
+        """Localiza el archivo original.<ext> dentro del directorio de una sesión (subido o descargado)."""
+        for ext in sorted(settings.original_audio_extensions):
             candidate = session_dir / f"original{ext}"
             if candidate.is_file():
                 return candidate
@@ -436,8 +436,8 @@ class StorageManager:
             raise FileValidationError("El archivo de audio está vacío (dura 0 segundos).", code=ErrorCode.UNREADABLE_AUDIO.value)
         if probe.duration_seconds > settings.max_duration_seconds:
             raise FileValidationError(
-                f"La canción dura {_format_minutes(probe.duration_seconds)} min y el máximo es de "
-                f"{_format_minutes(settings.max_duration_seconds)} min.",
+                f"La canción dura {format_minutes(probe.duration_seconds)} min y el máximo es de "
+                f"{format_minutes(settings.max_duration_seconds)} min.",
                 code="too_long",
             )
         return probe
@@ -453,8 +453,9 @@ class StorageManager:
         signatures = self.AUDIO_SIGNATURES.get(ext, [])
         return any(header.startswith(sig) for sig in signatures)
 
-    def create_session(self, original_filename: str) -> SessionResponse:
-        """Crea un directorio de sesión aislado con un UUID v4 y registra la sesión en SQLite."""
+    def create_session(self, original_filename: str, source_url: Optional[str] = None) -> SessionResponse:
+        """Crea un directorio de sesión aislado con un UUID v4 y registra la sesión en SQLite.
+        source_url: el enlace, si la canción se va a descargar (paso 12)."""
         self._ensure_storage_dir()
         safe_name = Path(original_filename).name
         session_id = str(uuid.uuid4())
@@ -467,6 +468,7 @@ class StorageManager:
             status=SessionStatus.PENDING,
             stems=StemsInfo(),
             profile=settings.default_profile,
+            source_url=source_url,
         )
 
         return self.repository.create(session)

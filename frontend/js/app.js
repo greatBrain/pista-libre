@@ -83,6 +83,63 @@ function formatEstimate(durationSeconds, profile) {
     return profile.cached ? time : `${time} + descarga`;
 }
 
+// Descarga por enlace (paso 12): comprobación inmediata, sin red, de lo que se ha pegado. Reconoce el sitio y
+// avisa de lo que seguro no va a funcionar (DRM, listas, otro esquema). Las mismas reglas que check_link en el
+// servidor, que tiene la última palabra. Devuelve { valid, tone: ''|'ok'|'error', text, url, host }.
+const LINK_SITES = [
+    [/(^|\.)youtube\.com$|^youtu\.be$/, "YouTube"],
+    [/(^|\.)soundcloud\.com$/, "SoundCloud"],
+    [/(^|\.)bandcamp\.com$/, "Bandcamp"],
+    [/(^|\.)vimeo\.com$/, "Vimeo"],
+];
+const LINK_AUDIO_FILE = /\.(mp3|wav|flac|m4a|aac|ogg|oga|opus|webm)$/i;
+const LINK_MAX_LENGTH = 2048;
+
+// Nombre del proyecto sin su extensión de audio. Solo esas: el nombre provisional de un enlace es el sitio
+// ("youtube.com"), y un título puede llevar puntos ("Mr. Brightside")
+function projectName(filename) {
+    return (filename || "").replace(/\.(mp3|wav|flac|m4a|aac|ogg|oga|opus|webm|mp4)$/i, "");
+}
+
+function describeLink(text) {
+    let raw = (text || "").trim();
+    if (!raw) return { valid: false, tone: "", text: "" };
+    const invalid = (message) => ({ valid: false, tone: "error", text: message });
+    // Copiado sin el esquema ("youtube.com/watch?v=…"): se completa en vez de rechazarlo
+    if (/^[\w-]+(\.[\w-]+)+(:\d+)?\//.test(raw)) raw = "https://" + raw;
+    if (raw.length > LINK_MAX_LENGTH || /\s/.test(raw)) return invalid("Esto no parece un enlace. Copia la dirección completa de la canción.");
+    let url;
+    try {
+        url = new URL(raw);
+    } catch (_) {
+        return invalid("Esto no parece un enlace. Copia la dirección completa de la canción.");
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") return invalid("El enlace debe empezar por https://");
+    if (url.username || url.password) return invalid("El enlace no puede llevar usuario ni contraseña.");
+
+    const host = url.hostname.toLowerCase();
+    const bare = host.replace(/^(www|m|music)\./, "");
+    const drm = (service) => invalid(`${service} protege su música con DRM y no se puede descargar. Busca la canción en YouTube o SoundCloud.`);
+    if (/(^|\.)spotify\.com$/.test(host) && /^\/(intl-[a-z-]+\/)?(track|album|playlist|artist)\//i.test(url.pathname)) return drm("Spotify");
+    if (host === "music.apple.com") return drm("Apple Music");
+
+    const site = (LINK_SITES.find(([pattern]) => pattern.test(bare)) || [])[1];
+    if (site === "YouTube" && url.pathname === "/playlist") {
+        return invalid("Es una lista de reproducción. Abre una sola canción y copia su enlace.");
+    }
+    let note;
+    if (site === "YouTube" && url.searchParams.has("list") && url.searchParams.has("v")) {
+        note = "YouTube · se descargará solo esta canción, no la lista";
+    } else if (site) {
+        note = `Enlace de ${site}`;
+    } else if (LINK_AUDIO_FILE.test(url.pathname)) {
+        note = `Archivo de audio en ${bare}`;
+    } else {
+        note = `Enlace de ${bare} · se comprobará al descargar`;
+    }
+    return { valid: true, tone: "ok", text: note, url: url.href, host: bare };
+}
+
 // Intervalos posibles entre marcas de la regla (s): se usa el menor que deje al menos RULER_MIN_GAP px
 const RULER_STEPS = [5, 10, 15, 30, 60, 120, 300, 600];
 const RULER_MIN_GAP = 72;

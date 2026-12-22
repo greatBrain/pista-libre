@@ -1,7 +1,7 @@
 """Router para la gestión de sesiones de audio.
 
 Responsabilidad:
-- Recibir archivos de audio cargados por el usuario.
+- Recibir archivos de audio cargados por el usuario, o un enlace del que descargar la canción (paso 12).
 - Delegar la validación y el almacenamiento al StorageManager.
 - Eliminar sesiones (carpeta en disco + registro en SQLite).
 - Cancelar una separación en espera o en curso.
@@ -12,15 +12,20 @@ Responsabilidad:
   el detalle técnico va al log, nunca a la respuesta.
 """
 from typing import Optional
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
+from pydantic import BaseModel, Field
 
-from backend.api.deps import get_audio_service, get_storage_manager
+from backend.api.deps import get_audio_service, get_link_import_service, get_storage_manager
 from backend.api.errors import ApiError
 from backend.config import ProfileKey, settings
 from backend.errors import ErrorCode, humanize_error
 from backend.waveform import WaveformError, load_or_compute
 from backend.audio_service import AudioProcessingError, AudioService, NothingToCancelError
+from backend.jobs import QueueFullError
+from backend.link_download import LinkRejected
+from backend.link_import import LinkDownloadUnavailable, LinkImportService, session_redirects
 from backend.progress import progress_registry
 from backend.schemas import SessionResponse, SessionStatus
 import logging
@@ -71,6 +76,71 @@ def upload_audio_session(
         raise _upload_http_error(exc) from exc
 
 
+class LinkRequest(BaseModel):
+    # El límite real (2048) lo aplica check_link con su mensaje; este solo evita cuerpos desmesurados
+    url: str = Field(..., max_length=8192, examples=["https://www.youtube.com/watch?v=..."])
+    profile: Optional[ProfileKey] = Field(None, description="Perfil de calidad; sin indicar, el de por defecto")
+
+
+def _require_same_origin(request: Request) -> None:
+    """Solo la propia página puede pedir una descarga. El navegador envía Origin en todo POST entre
+    sitios; si no coincide con este servidor, es otra web intentando usar la app del usuario (la
+    configuración CORS actual lo permitiría). Sin Origin (curl, scripts locales), se acepta."""
+    origin = request.headers.get("origin")
+    if origin is None:
+        return
+    try:
+        origin_host = urlsplit(origin).netloc.lower()
+    except ValueError:
+        origin_host = ""
+    if origin_host != (request.headers.get("host") or "").lower():
+        logger.warning("Petición de descarga rechazada desde otro origen: %s", origin[:100])
+        raise ApiError(status.HTTP_403_FORBIDDEN, "forbidden_origin", "Solo se puede pedir desde la propia app.")
+
+
+@router.post(
+    "/from-url",
+    response_model=SessionResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Descargar el audio de un enlace (YouTube, SoundCloud, archivo...) y separarlo",
+    responses={
+        400: {"description": "Enlace no válido o no descargable (DRM)"},
+        403: {"description": "Pedido desde otra web"},
+        429: {"description": "Demasiadas descargas en curso"},
+        503: {"description": "yt-dlp no está instalado"},
+        507: {"description": "El servidor no tiene espacio libre en disco"},
+    },
+)
+def create_session_from_url(
+    body: LinkRequest,
+    request: Request,
+    link_service: LinkImportService = Depends(get_link_import_service),
+) -> SessionResponse:
+    """Valida el enlace (sin red) y deja la sesión en la cola de descargas: responde al instante (202).
+
+    La descarga y la separación siguen en segundo plano: GET /sessions/{id} da el estado (downloading →
+    queued → processing → ready) y el progreso. Los motivos de un enlace que no se puede descargar
+    (privado, en directo, demasiado largo...) llegan en la sesión, con su código.
+    """
+    _require_same_origin(request)
+    try:
+        return link_service.start(body.url, body.profile)
+    except LinkRejected as rejected:
+        raise ApiError(status.HTTP_400_BAD_REQUEST, rejected.code.value, rejected.message)
+    except InsufficientStorageError as exc:
+        raise ApiError(status.HTTP_507_INSUFFICIENT_STORAGE, exc.code, str(exc))
+    except QueueFullError:
+        raise ApiError(
+            status.HTTP_429_TOO_MANY_REQUESTS, "too_many_downloads",
+            "Hay demasiadas descargas en curso. Espera a que termine alguna.",
+        )
+    except LinkDownloadUnavailable:
+        raise ApiError(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "link_unavailable",
+            "Falta instalar yt-dlp para descargar desde enlaces (pip install -r requirements.txt).",
+        )
+
+
 def _discard_rejected_session(storage: StorageManager, session_id: str) -> None:
     try:
         storage.delete_session(session_id)
@@ -118,11 +188,18 @@ async def get_session_status(
     try:
         session = storage.get_session(session_id)
     except SessionNotFoundError:
-        raise _not_found()
+        # Descartada por duplicada (paso 12): se devuelve la que ya estaba separada, como hace POST /separate
+        target = session_redirects.resolve(session_id)
+        if target is None:
+            raise _not_found()
+        try:
+            return storage.get_session(target)
+        except SessionNotFoundError:
+            raise _not_found()
 
-    # Solo con la separación en marcha: al terminar, la sesión pasa a READY/ERROR un instante antes
+    # Solo con la descarga o la separación en marcha: al terminar, la sesión pasa a READY/ERROR un instante antes
     # de que se borre su progreso en memoria, y ese resto no debe filtrarse en la respuesta
-    if session.status not in (SessionStatus.QUEUED, SessionStatus.PROCESSING):
+    if session.status not in (SessionStatus.DOWNLOADING, SessionStatus.QUEUED, SessionStatus.PROCESSING):
         return session
     current = progress_registry.get(session_id)
     if current is None:
@@ -267,6 +344,7 @@ def reseparate_session_audio(
 def cancel_session_separation(
     session_id: str,
     audio_service: AudioService = Depends(get_audio_service),
+    link_service: LinkImportService = Depends(get_link_import_service),
 ) -> SessionResponse:
     """Pide cancelar la separación y responde al instante (202).
 
@@ -275,6 +353,10 @@ def cancel_session_separation(
     cliente lo sabe consultando GET /sessions/{id}.
     """
     try:
+        # Una descarga por enlace se cancela en su cola; si no se está descargando, se cancela su separación
+        cancelled_download = link_service.cancel(session_id)
+        if cancelled_download is not None:
+            return cancelled_download
         return audio_service.cancel_separation(session_id)
     except SessionNotFoundError:
         raise _not_found()

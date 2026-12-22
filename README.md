@@ -9,6 +9,7 @@ It is a local web app built for musicians, vocalists, and students who want to p
 ## ✨ Features
 
 - **Split Any Song:** Upload an audio file (`.mp3`, `.wav`, `.flac`, `.m4a`, `.ogg`, `.aac`) and get 4 clean stems in just a few minutes.
+- **Or Paste a Link:** Paste a YouTube, SoundCloud or Bandcamp link, or the address of an audio file, and the app downloads the song and splits it (see *Link download* below).
 - **Practice Your Way:** Mute your instrument's track to sit in with the band, or solo a specific bassline, vocal run, or drum groove to study it up close.
 - **Real-Time Mixing:** Fine-tune the volume of each individual stem with seamless playback sync right in your browser.
 - **Export Stems:** Save any separated track directly to your computer as an MP3.
@@ -19,7 +20,7 @@ It is a local web app built for musicians, vocalists, and students who want to p
 ## 🚀 Local Setup & Installation
 
 ### 1. Prerequisites
-- **Python 3.10 or higher** installed on your system.
+- **Python 3.11 or higher** installed on your system (yt-dlp, used for link download, requires it).
 - **FFmpeg** installed and accessible via your system PATH (required by Demucs for audio processing).
 
 ### 2. Clone & Install Dependencies
@@ -38,7 +39,31 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 3. GPU (optional) and performance
+### 3. Link download (optional)
+
+The *From link* tab uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), installed by `requirements.txt`.
+If it is missing, the tab is shown disabled with "Requiere yt-dlp" and uploads keep working.
+
+- **YouTube needs a JavaScript runtime**: [Deno](https://deno.com/) or Node.js on the PATH. Without one,
+  YouTube downloads may fail or lose formats; the startup log says which runtime was found.
+- **Keep it updated.** Sites change often and old versions stop working:
+  `pip install -U "yt-dlp[default]"`.
+- **Limits are the same as for uploads:** up to 15 minutes (`MAX_DURATION_SECONDS`) and 150 MB. Length
+  and declared size are checked *before* downloading, and the bytes are counted while downloading, so a
+  file that lies about its size is stopped as well.
+- **Rejected before downloading:** playlists (a `watch?v=…&list=…` link downloads only that song),
+  live streams, DRM services (Spotify, Apple Music), private or region-locked content, and links with
+  credentials or non-HTTP schemes (`file://` included).
+- **Resources:** at most 6 downloads queued, 2 of them running at once; separation still runs one song at a time.
+  A link already separated with the same quality opens the existing project without downloading again.
+- **Failures:** network errors, timeouts (20 s without data, 10 min in total) and full disks end with a
+  clear message and leave nothing behind; a download interrupted by a restart is resumed once.
+- **Only same-origin requests** may start a download: another website open in the browser cannot make
+  the app download things.
+
+Use it only for content you have the right to download.
+
+### 4. GPU (optional) and performance
 
 With `DEMUCS_DEVICE=auto` (the default) Pista Libre uses an NVIDIA GPU **if PyTorch can see it**, and the
 CPU otherwise; `DEMUCS_DEVICE=cpu` or `DEMUCS_DEVICE=cuda` force one or the other.

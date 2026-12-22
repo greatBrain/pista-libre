@@ -6,11 +6,12 @@ Responsabilidad:
 - Servir las vistas modulares del frontend como plantillas Jinja2.
 - Servir recursos estáticos (CSS, JS) y almacenamiento local de audio.
 - Exponer el endpoint de salud del sistema (/health).
-- Al arrancar (lifespan): precargar el modelo de Demucs y reencolar las separaciones interrumpidas;
-  al apagar, detener la cola de separación.
+- Al arrancar (lifespan): precargar el modelo de Demucs y reencolar las separaciones y descargas
+  interrumpidas; al apagar, detener ambas colas.
 """
 import io
 import logging
+import shutil
 import threading
 import zipfile
 from contextlib import asynccontextmanager
@@ -20,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from jinja2.filters import do_title
 
 from backend.asset_urls import make_asset_url
 from backend.config import PROFILES, settings
@@ -30,7 +32,10 @@ from backend.api.deps import get_storage_manager
 from backend.api.errors import ApiError, api_error_handler
 from backend.api.upload_limit import UploadSizeLimitMiddleware
 from backend.audio_service import AudioService
-from backend.jobs import separation_queue
+from backend.jobs import download_queue, separation_queue
+from backend.link_download import JS_RUNTIMES, link_download_available
+from backend.link_import import LinkImportService
+from backend.schemas import SessionResponse
 from backend.storage_manager import StorageManager, SessionNotFoundError, ffprobe_available
 
 logger = logging.getLogger(__name__)
@@ -52,13 +57,31 @@ async def lifespan(app: FastAPI):
         audio_service = AudioService(storage_manager=storage)
         for session_id in storage.recover_interrupted_sessions():
             separation_queue.submit(session_id, audio_service.run_queued_separation)
+        LinkImportService(storage=storage, audio_service=audio_service).recover()
     except Exception:
         logger.exception("No se pudieron recuperar las sesiones interrumpidas al arrancar.")
+    _log_link_download_support()
 
     yield
 
-    # Lo que espera en la cola sigue como "queued" en la base y se retoma en el siguiente arranque
+    # Lo que espera en las colas sigue como "queued"/"downloading" en la base y se retoma al arrancar
     separation_queue.shutdown()
+    download_queue.shutdown()
+
+
+def _log_link_download_support() -> None:
+    """Avisa al arrancar de lo que falta para descargar desde enlaces (el detalle, en el README)."""
+    if not link_download_available():
+        logger.warning("yt-dlp no está instalado: la descarga por enlace está desactivada.")
+        return
+    found = [name for name in JS_RUNTIMES if shutil.which(name)]
+    if found:
+        logger.info("Descarga por enlace lista (JavaScript para YouTube: %s).", found[0])
+    else:
+        logger.warning(
+            "No hay Deno ni Node.js: yt-dlp necesita uno para YouTube y sin él puede dejar de funcionar. "
+            "Instala Deno (recomendado por yt-dlp) o Node.js."
+        )
 
 
 # 1. Instancia base de la aplicación
@@ -145,11 +168,26 @@ async def health_check() -> HealthResponse:
         version=settings.app_version,
         model_ready=settings.mock_demucs or AudioService.is_model_loaded(),
         ffmpeg_available=ffprobe_available(),
+        link_download_available=link_download_available(),
     )
 
 # 6. Vistas del Frontend servidas por plantillas Jinja2
 
 STEM_NAMES: tuple[str, ...] = ("vocals", "drums", "bass", "other")
+
+
+def project_title(session: SessionResponse) -> str:
+    """Nombre del proyecto. Una canción descargada usa el título del sitio tal cual ("AC∕DC", "MacLeod");
+    un archivo subido, su nombre arreglado ("you_rock_my_world.mp3" → "You Rock My World")."""
+    stem = Path(session.original_filename).stem
+    if session.source_url:
+        return stem
+    # El filtro "title" de Jinja, el que usaba la barra lateral: respeta los apóstrofos ("Don't", no "Don'T")
+    return do_title(stem.replace("_", " "))
+
+
+templates.env.globals["project_title"] = project_title
+templates.env.globals["link_download_available"] = link_download_available
 
 
 def _format_duration(seconds: float | None) -> str:
@@ -235,7 +273,7 @@ async def serve_practice(
     if session:
         try:
             user_session = storage.get_session(session)
-            title = Path(user_session.original_filename).stem.replace("_", " ").title()
+            title = project_title(user_session)
             stems_dir = storage.storage_dir / user_session.session_id / "stems"
             # Reserva mientras falten stems: el original conserva su formato (WAV, FLAC...), no siempre MP3
             original_file = storage.find_original_audio(user_session.session_id)

@@ -1,33 +1,40 @@
-{# Tarjeta de subida de la página de inicio. Usa el estado de Alpine definido en index.html
+{# Tarjeta de entrada de la página de inicio (archivo o enlace). Usa el estado de Alpine definido en index.html
    (selectedFile, isDragging, isProcessing, processingProgress, processingStep, canCancel...).
    Estructura: origen del audio (pestañas) | zona de archivo con 3 estados. Las 4 pistas que se obtienen
    van fuera, debajo de la acción principal (stems_overview.html): dentro de la tarjeta parecían botones. #}
 <div class="w-full space-y-3">
   <section aria-label="Canción a separar" class="w-full rounded-2xl bg-card shadow-card overflow-hidden">
 
-    <!-- Origen del audio. "Desde enlace" se conecta en el paso 12 del plan general (yt-dlp + ffmpeg):
-         hasta entonces se muestra desactivada, sin panel, para no prometer algo que no funciona. -->
-    <div role="tablist" aria-label="Origen del audio" class="m-3 mb-0 grid grid-cols-2 gap-1 p-1 rounded-xl bg-ink/[0.06]">
-        <button type="button" role="tab" id="source-tab-file" aria-controls="source-panel-file" aria-selected="true"
-            class="h-9 flex items-center justify-center gap-2 rounded-lg bg-card dark:bg-white/[0.12] shadow-card text-sm font-semibold text-ink">
+    <!-- Origen del audio: pestañas con el patrón ARIA (flechas para cambiar, una sola en el orden de tabulación).
+         Mientras se procesa no se cambia de origen. Sin yt-dlp, "Desde enlace" se muestra desactivada y dice por qué. -->
+    {% set link_ready = link_download_available() %}
+    <div role="tablist" aria-label="Origen del audio" @keydown.arrow-right.prevent="moveSource(1)" @keydown.arrow-left.prevent="moveSource(-1)"
+        class="m-3 mb-0 grid grid-cols-2 gap-1 p-1 rounded-xl bg-ink/[0.06]">
+        <button type="button" role="tab" id="source-tab-file" aria-controls="source-panel-file"
+            :aria-selected="(source === 'file').toString()" :tabindex="source === 'file' ? 0 : -1"
+            @click="selectSource('file')" :disabled="isProcessing && source !== 'file'"
+            class="h-9 flex items-center justify-center gap-2 rounded-lg text-sm transition-colors disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-accent-ink"
+            :class="source === 'file' ? 'bg-card dark:bg-white/[0.12] shadow-card font-semibold text-ink' : 'font-medium text-ink-2 enabled:hover:text-ink enabled:cursor-pointer'">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
             </svg>
             <span>Subir archivo</span>
         </button>
-        <button type="button" role="tab" id="source-tab-url" aria-selected="false" aria-disabled="true" disabled
-            title="Disponible próximamente"
-            class="h-9 flex items-center justify-center gap-2 rounded-lg text-sm font-medium text-ink-2 cursor-not-allowed">
-            <svg class="w-4 h-4 shrink-0 opacity-70" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+        <button type="button" role="tab" id="source-tab-url" aria-controls="source-panel-url"
+            :aria-selected="(source === 'url').toString()" :tabindex="source === 'url' ? 0 : -1"
+            {% if link_ready %}@click="selectSource('url')" :disabled="isProcessing && source !== 'url'"{% else %}disabled aria-disabled="true" title="Falta instalar yt-dlp (pip install -r requirements.txt)"{% endif %}
+            class="h-9 flex items-center justify-center gap-2 rounded-lg text-sm transition-colors disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-accent-ink"
+            :class="source === 'url' ? 'bg-card dark:bg-white/[0.12] shadow-card font-semibold text-ink' : 'font-medium text-ink-2 enabled:hover:text-ink enabled:cursor-pointer'">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
             </svg>
-            <span class="opacity-70">Desde enlace</span>
-            <span class="hidden sm:inline px-1.5 py-px rounded-md bg-ink/10 text-[11px] font-semibold text-ink-2">Próximamente</span>
+            <span>Desde enlace</span>
+            {% if not link_ready %}<span class="hidden sm:inline px-1.5 py-px rounded-md bg-ink/10 text-[11px] font-semibold text-ink-2">Requiere yt-dlp</span>{% endif %}
         </button>
     </div>
 
     <!-- Zona de archivo -->
-    <div id="source-panel-file" role="tabpanel" aria-labelledby="source-tab-file" class="p-3">
+    <div id="source-panel-file" role="tabpanel" aria-labelledby="source-tab-file" x-show="source === 'file'" class="p-3">
         <div @dragover.prevent="handleDragOver($event)" @dragenter.prevent="handleDragOver($event)"
             @dragleave.prevent="handleDragLeave($event)" @drop.prevent="handleDrop($event)"
             @click="if (!selectedFile) triggerBrowse()"
@@ -94,36 +101,62 @@
 
             <!-- C. Separando -->
             <template x-if="isProcessing">
-                <div class="w-full max-w-xl 2xl:max-w-2xl">
-                    <div class="flex items-center gap-4">
-                        <span class="w-12 h-12 2xl:w-14 2xl:h-14 shrink-0 rounded-xl bg-accent/10 text-accent-ink grid place-items-center" aria-hidden="true">
-                            <svg class="w-6 h-6 animate-spin [animation-duration:1.4s]" fill="none" viewBox="0 0 24 24">
-                                <circle class="opacity-25" cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.5"></circle>
-                                <path class="opacity-90" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" d="M21 12a9 9 0 00-9-9"></path>
+                {% include "components/processing_card.html" %}
+            </template>
+        </div>
+    </div>
+
+    <!-- Enlace (paso 12). Misma altura que la zona de archivo: cambiar de pestaña no mueve la página.
+         Se puede pegar, escribir o arrastrar el enlace (p. ej. desde la barra de direcciones). La comprobación
+         inmediata (sin red) avisa de lo que seguro no va a funcionar; el servidor tiene la última palabra. -->
+    <div id="source-panel-url" role="tabpanel" aria-labelledby="source-tab-url" x-show="source === 'url'" x-cloak class="p-3">
+        <div @dragover.prevent="if (!isProcessing) isDragging = true" @dragleave.prevent="handleDragLeave($event)"
+            @drop.prevent="dropLink($event)"
+            :class="isDragging ? 'border-accent bg-accent/10' : 'border-transparent bg-ink/[0.025]'"
+            class="w-full min-h-[232px] px-5 sm:px-8 py-8 lg:min-h-[clamp(260px,40vh,520px)] rounded-xl border-2 border-dashed transition-colors flex flex-col items-center justify-center">
+
+            <template x-if="!isProcessing">
+                <form @submit.prevent="startSeparation()" class="w-full max-w-xl 2xl:max-w-2xl flex flex-col items-center text-center" novalidate>
+                    <label for="link-url" class="text-xl 2xl:text-2xl font-semibold text-ink">Pega el enlace de la canción</label>
+                    <p class="mt-1.5 text-[13px] 2xl:text-sm text-ink-2">YouTube, SoundCloud, Bandcamp o un archivo de audio en internet, de hasta {{ upload_limits.max_minutes }} minutos</p>
+
+                    <div class="mt-5 w-full h-12 flex items-center rounded-xl bg-card shadow-card ring-1 transition-shadow focus-within:ring-2"
+                        :class="link.tone === 'error' ? 'ring-rose-500/60 focus-within:ring-rose-500' : 'ring-ink/10 focus-within:ring-accent'">
+                        <svg class="ml-3.5 w-5 h-5 shrink-0 text-ink-2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                        </svg>
+                        <input id="link-url" x-ref="linkInput" type="url" inputmode="url" x-model="linkUrl" @input="clearError()"
+                            placeholder="https://www.youtube.com/watch?v=…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"
+                            maxlength="2048" aria-describedby="link-hint" :aria-invalid="(link.tone === 'error').toString()"
+                            class="flex-1 min-w-0 h-full bg-transparent px-3 text-[15px] text-ink placeholder:text-ink-2/70 outline-none">
+                        <button type="button" x-show="!linkUrl && canPaste" @click="pasteLink()"
+                            class="mr-1.5 h-9 px-3.5 rounded-lg bg-ink/10 hover:bg-ink/15 text-sm font-semibold text-ink transition-colors cursor-pointer">
+                            Pegar
+                        </button>
+                        <button type="button" x-show="linkUrl" x-cloak @click="linkUrl = ''; clearError(); $refs.linkInput.focus()"
+                            aria-label="Borrar el enlace" title="Borrar"
+                            class="mr-1.5 w-9 h-9 shrink-0 rounded-lg grid place-items-center text-ink-2 hover:text-ink hover:bg-ink/10 transition-colors cursor-pointer">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" d="M7 7l10 10M17 7L7 17" />
                             </svg>
-                        </span>
-                        <div class="flex-1 min-w-0">
-                            <p class="text-[17px] 2xl:text-xl font-semibold text-ink truncate" x-text="selectedFile ? selectedFile.name : ''"></p>
-                            <!-- Solo la fase se anuncia a lectores de pantalla; el porcentaje cambiaría demasiado a menudo -->
-                            <p class="text-sm text-ink-2 truncate" role="status" x-text="processingStep"></p>
-                        </div>
-                        <span class="shrink-0 text-[17px] 2xl:text-xl font-semibold text-ink tabular-nums" x-text="Math.round(processingProgress) + ' %'"></span>
-                    </div>
-                    <div class="mt-4 flex items-center gap-3">
-                        <div class="flex-1 h-1.5 rounded-full bg-ink/10 overflow-hidden"
-                            role="progressbar" aria-label="Progreso de la separación" aria-valuemin="0" aria-valuemax="100"
-                            :aria-valuenow="Math.round(processingProgress)">
-                            <div class="h-full rounded-full bg-accent transition-[width] duration-700 ease-out"
-                                :style="`width: ${processingProgress}%`"></div>
-                        </div>
-                        <!-- Cancelar: detiene Demucs en el servidor; la canción queda lista para reintentar -->
-                        <button type="button" x-show="canCancel" @click.stop="cancelSeparation()" :disabled="isCancelling"
-                            class="shrink-0 h-8 px-3 rounded-lg hover:bg-ink/10 text-sm font-semibold text-ink-2 hover:text-ink transition-colors cursor-pointer disabled:cursor-wait disabled:opacity-60"
-                            title="Detener la separación">
-                            <span x-text="isCancelling ? 'Cancelando…' : 'Cancelar'"></span>
                         </button>
                     </div>
-                </div>
+                    <!-- Qué se ha reconocido, o por qué no va a funcionar. Altura reservada: no empuja lo de abajo -->
+                    <p id="link-hint" class="mt-2 min-h-5 w-full text-left text-[13px] leading-5"
+                        :class="link.tone === 'error' ? 'text-rose-700 dark:text-rose-300 font-medium' : 'text-ink-2'"
+                        x-text="link.text"></p>
+
+                    <p class="mt-5 inline-flex items-center gap-1.5 text-xs text-ink-2">
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 16v-4m0-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        Usa solo contenido que tengas derecho a descargar.
+                    </p>
+                </form>
+            </template>
+
+            <template x-if="isProcessing">
+                {% include "components/processing_card.html" %}
             </template>
         </div>
     </div>
@@ -145,6 +178,10 @@
           <button type="button" x-show="errorAction === 'retry'" @click="retrySeparation()"
               class="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition-colors cursor-pointer">
               Reintentar
+          </button>
+          <button type="button" x-show="errorAction === 'relink'" @click="focusLink()"
+              class="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition-colors cursor-pointer">
+              Probar otro enlace
           </button>
           <button type="button" x-show="errorAction === 'pick'" @click="pickAnotherFile()"
               class="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition-colors cursor-pointer">

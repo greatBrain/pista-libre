@@ -17,10 +17,13 @@ class HealthResponse(BaseModel):
     model_ready: bool = Field(..., examples=[True])
     # Sin ffprobe (FFmpeg) las subidas no se analizan: se aceptan solo por extensión y firma
     ffmpeg_available: bool = Field(..., examples=[True])
+    # yt-dlp instalado: sin él, la pestaña "Desde enlace" se muestra desactivada
+    link_download_available: bool = Field(..., examples=[True])
 
 
 class SessionStatus(str, Enum):
     PENDING = "pending"
+    DOWNLOADING = "downloading"  # descargando el audio de un enlace (paso 12), antes de la cola de separación
     QUEUED = "queued"  # en la cola de separación, esperando su turno
     PROCESSING = "processing"
     READY = "ready"
@@ -55,6 +58,8 @@ class SessionResponse(BaseModel):
     duration_seconds: Optional[float] = None
     # Perfil de calidad con el que se separó (o se separará); las sesiones anteriores al paso 11, fast
     profile: ProfileKey = ProfileKey.FAST
+    # Enlace del que se descargó la canción (paso 12); None si se subió un archivo
+    source_url: Optional[str] = None
     # Solo mientras la separación está en curso (GET /api/sessions/{id}); no se persisten
     progress: Optional[float] = Field(default=None, ge=0.0, le=1.0, examples=[0.42])
     phase: Optional[Phase] = None

@@ -14,6 +14,10 @@ numpy>=1.26  # picos de la forma de onda (ya la instala torch; se declara porque
 huggingface-hub>=0.25.0
 psutil>=5.9  # núcleos físicos de la CPU para elegir los hilos de PyTorch
 
+# Descarga por enlace (YouTube, SoundCloud, Bandcamp, archivos de audio). Los sitios cambian a menudo:
+# actualízala con `pip install -U "yt-dlp[default]"`. YouTube además necesita Deno o Node.js en el PATH
+yt-dlp[default]>=2026.12.12
+
 # Pruebas Automatizadas
 pytest>=8.3.0
 httpx>=0.27.0

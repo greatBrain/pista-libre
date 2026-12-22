@@ -54,6 +54,14 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "ALTER TABLE sessions ADD COLUMN profile TEXT NOT NULL DEFAULT 'fast'",
         "ALTER TABLE sessions ADD COLUMN separation_seconds REAL",
     ),
+    # v6: descarga por enlace (paso 12). source_url: el enlace pegado (para reanudar la descarga tras un
+    # reinicio). source_id: "<extractor>:<id>" del sitio (p. ej. "Youtube:C_JOQDSTfpw"), el mismo para
+    # todas las formas de enlazar el mismo vídeo; permite no volver a descargar lo ya separado
+    (
+        "ALTER TABLE sessions ADD COLUMN source_url TEXT",
+        "ALTER TABLE sessions ADD COLUMN source_id TEXT",
+        "CREATE INDEX IF NOT EXISTS idx_sessions_source ON sessions (source_id, profile, status)",
+    ),
 )
 
 
@@ -102,8 +110,8 @@ class SessionRepository:
                 INSERT INTO sessions (
                     session_id, original_filename, file_hash, status,
                     vocals_url, drums_url, bass_url, other_url,
-                    error_message, duration_seconds, profile, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    error_message, duration_seconds, profile, source_url, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session.session_id,
@@ -117,6 +125,7 @@ class SessionRepository:
                     session.error_message,
                     session.duration_seconds,
                     session.profile.value,
+                    session.source_url,
                     now,
                     now,
                 ),
@@ -163,6 +172,28 @@ class SessionRepository:
                 (file_hash, profile.value, SessionStatus.READY.value, exclude_session_id),
             ).fetchall()
         return [r["session_id"] for r in rows]
+
+    def find_ready_by_source(self, source_id: str, profile: ProfileKey, exclude_session_id: str) -> list[str]:
+        """IDs de las sesiones READY descargadas del mismo contenido (source_id) y separadas con el mismo perfil."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT session_id FROM sessions
+                WHERE source_id = ? AND profile = ? AND status = ? AND session_id != ?
+                ORDER BY updated_at DESC
+                """,
+                (source_id, profile.value, SessionStatus.READY.value, exclude_session_id),
+            ).fetchall()
+        return [r["session_id"] for r in rows]
+
+    def set_source(self, session_id: str, source_id: str, original_filename: str) -> None:
+        """Identidad del contenido descargado y nombre del proyecto (el título del sitio + la extensión real).
+        No toca updated_at: el orden de las colas no cambia."""
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE sessions SET source_id = ?, original_filename = ? WHERE session_id = ?",
+                (source_id, original_filename, session_id),
+            )
 
     def set_profile(self, session_id: str, profile: ProfileKey) -> None:
         """Fija el perfil con el que se separará la sesión, sin tocar updated_at (orden de la cola)."""
@@ -302,5 +333,6 @@ class SessionRepository:
             error_code=row["error_code"],
             duration_seconds=row["duration_seconds"],
             profile=ProfileKey(row["profile"]),
+            source_url=row["source_url"],
         )
 

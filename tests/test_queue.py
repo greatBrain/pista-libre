@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from backend.api.deps import get_audio_service, get_storage_manager
 from backend.audio_service import AudioService
 from backend.config import settings
-from backend.jobs import SeparationQueue
+from backend.jobs import JobQueue
 from backend.main import app
 from backend.progress import Phase, progress_registry
 from backend.schemas import SessionStatus
@@ -214,7 +214,7 @@ def test_worker_skips_session_deleted_while_queued(storage: StorageManager) -> N
 
 
 def test_shutdown_cancels_waiting_jobs_and_accepts_work_again() -> None:
-    queue = SeparationQueue()
+    queue = JobQueue()
     release, started = threading.Event(), threading.Event()
     ran: list[str] = []
 
@@ -240,7 +240,7 @@ def test_shutdown_cancels_waiting_jobs_and_accepts_work_again() -> None:
 
 
 def test_failing_task_is_logged_and_frees_the_slot(caplog: pytest.LogCaptureFixture) -> None:
-    queue = SeparationQueue()
+    queue = JobQueue()
     done = threading.Event()
 
     def broken(session_id: str) -> None:

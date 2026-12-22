@@ -12,6 +12,14 @@
         processingStep: 'Preparando…',
         showDecisionModal: false,
 
+        // Origen del audio: 'file' (subir) o 'url' (enlace, paso 12)
+        source: 'file',
+        linkUrl: '',
+        // Pegar desde el portapapeles: solo si el navegador lo permite (si no, Ctrl+V en el campo)
+        canPaste: !!(navigator.clipboard && navigator.clipboard.readText),
+        // Nombre que muestra la tarjeta de progreso: el archivo o, con un enlace, el sitio y luego el título
+        processingTitle: '',
+
         // Estado local de archivo para Dropzone
         selectedFile: null,
         isDragging: false,
@@ -23,6 +31,10 @@
         retryFileName: '',
         // Con estos códigos el mismo archivo volvería a fallar: la acción es elegir otro
         fileProblemCodes: ['unreadable_audio', 'unsupported_format', 'too_long', 'too_large', 'invalid_file', 'out_of_memory'],
+        // Con un enlace: con estos códigos el mismo enlace volvería a fallar; la acción es probar otro.
+        // Con el resto (red, sitio caído, descarga fallida) se puede reintentar el mismo
+        linkProblemCodes: ['invalid_url', 'drm_protected', 'playlist', 'live_stream', 'private_or_restricted',
+            'too_long', 'too_large', 'unreadable_audio', 'unsupported_format', 'invalid_file', 'out_of_memory'],
         allowedExtensions: ['.mp3', '.wav', '.flac', '.aac', '.m4a', '.ogg'],
         // Solo protección: el límite real es la duración, que el servidor comprueba con ffprobe
         maxFileSizeBytes: {{ upload_limits.max_bytes }},
@@ -31,6 +43,59 @@
         // cached: el modelo ya está en disco (si no, la primera separación lo descarga)
         profiles: {{ separation_profiles | tojson | forceescape }},
         profile: '{{ default_profile }}',
+
+        // Lo que se ha reconocido del enlace (comprobación sin red, ver describeLink en app.js)
+        get link() {
+            return describeLink(this.linkUrl);
+        },
+        // ¿Hay algo que separar? Un archivo elegido, o un enlace que no se sabe ya que va a fallar
+        get canStart() {
+            return this.source === 'url' ? this.link.valid : !!this.selectedFile;
+        },
+        // Con un enlace, mientras se descarga (antes de entrar en la cola de separación)
+        isDownloadingLink: false,
+        get processingLabel() {
+            return this.isDownloadingLink ? 'Progreso de la descarga' : 'Progreso de la separación';
+        },
+        get busyLabel() {
+            return this.isDownloadingLink ? 'Descargando…' : 'Separando…';
+        },
+        // Con el ratón, al elegir Desde enlace el cursor va al campo (lo siguiente es pegar). Con las
+        // flechas no: el foco se queda en las pestañas para poder seguir recorriéndolas (patrón ARIA)
+        selectSource(key, focusField = true) {
+            if (this.isProcessing || this.source === key) return;
+            this.source = key;
+            this.clearError();
+            if (key === 'url' && focusField) this.$nextTick(() => this.$refs.linkInput && this.$refs.linkInput.focus());
+        },
+        moveSource(step) {
+            const keys = ['file', 'url'];
+            const next = keys[(keys.indexOf(this.source) + step + keys.length) % keys.length];
+            const tab = document.getElementById(next === 'file' ? 'source-tab-file' : 'source-tab-url');
+            if (!tab || tab.disabled) return;
+            this.selectSource(next, false);
+            tab.focus();
+        },
+        async pasteLink() {
+            try {
+                this.linkUrl = (await navigator.clipboard.readText()).trim();
+                this.clearError();
+            } catch (_) {
+                // Permiso denegado o portapapeles vacío: el campo queda listo para Ctrl+V
+            }
+            this.$refs.linkInput && this.$refs.linkInput.focus();
+        },
+        // Un enlace arrastrado (p. ej. desde la barra de direcciones o una pestaña)
+        dropLink(e) {
+            this.isDragging = false;
+            if (this.isProcessing || !e.dataTransfer) return;
+            const text = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '')
+                .split('\n').map(line => line.trim()).find(line => line && !line.startsWith('#'));
+            if (text) {
+                this.linkUrl = text;
+                this.clearError();
+            }
+        },
 
         handleDragOver(e) {
             if (this.isProcessing) return;
@@ -121,7 +186,9 @@
             audio.src = url;
         },
         estimateFor(option) {
-            return formatEstimate(this.selectedFile ? this.selectedFile.durationSeconds : 0, option);
+            // Con un enlace la duración no se sabe hasta consultarlo: sin estimación (solo si falta el modelo)
+            const duration = this.source === 'file' && this.selectedFile ? this.selectedFile.durationSeconds : 0;
+            return formatEstimate(duration, option);
         },
         removeFile() {
             this.selectedFile = null;
@@ -143,14 +210,23 @@
             err.sessionId = sessionId;
             return err;
         },
-        // Qué acción ofrece el aviso: 'retry', 'pick' (elegir otro archivo) o ninguna
+        // Qué acción ofrece el aviso: 'retry', 'pick' (elegir otro archivo), 'relink' (probar otro enlace) o ninguna
         get errorAction() {
             if (!this.errorMessage || this.isProcessing) return '';
+            if (this.source === 'url') {
+                if (this.linkProblemCodes.includes(this.errorCode)) return 'relink';
+                return this.link.valid ? 'retry' : '';
+            }
             if (this.fileProblemCodes.includes(this.errorCode)) return 'pick';
             return this.retrySessionId ? 'retry' : '';
         },
-        // Vuelve a encolar la misma sesión: la canción sigue en el servidor, no se sube de nuevo
+        // Vuelve a encolar la misma sesión: la canción sigue en el servidor, no se sube de nuevo.
+        // Con un enlace se vuelve a pedir (el servidor no repite lo que ya tenga separado)
         retrySeparation() {
+            if (this.source === 'url') {
+                this.startSeparation();
+                return;
+            }
             const sessionId = this.retrySessionId;
             if (!sessionId || this.isProcessing) return;
             // Se conserva el archivo elegido (nombre y tamaño); tras una recarga solo queda el nombre
@@ -159,6 +235,14 @@
                 ? { ...this.selectedFile, sessionId: sessionId }
                 : { name: name, sizeFormatted: '', extension: (name.split('.').pop() || '').toUpperCase(), raw: null, sessionId: sessionId };
             this.startSeparation();
+        },
+        focusLink() {
+            this.clearError();
+            this.$nextTick(() => {
+                if (!this.$refs.linkInput) return;
+                this.$refs.linkInput.focus();
+                this.$refs.linkInput.select();
+            });
         },
         pickAnotherFile() {
             this.removeFile();
@@ -188,8 +272,16 @@
             this.resumePendingSeparation();
         },
 
-        // Tramo de la barra que ocupa la separación (la subida usa 5–35 %)
-        SEPARATION_START: 35,
+        // Dónde empieza la separación en la barra: tras la subida (5–35 %) o tras la descarga de un enlace
+        // (0–20 %, el reparto del servidor: DOWNLOAD_SHARE en link_download.py)
+        get separationStart() {
+            return this.source === 'url' ? 20 : 35;
+        },
+        linkPhaseLabels: {
+            queued: 'En cola: empezará cuando termine otra descarga…',
+            resolving: 'Consultando el enlace…',
+            fetching: 'Descargando el audio…',
+        },
         phaseLabels: {
             // La cola también incluye el instante antes de empezar, aunque no haya otra canción delante
             queued: 'En cola: empezará en cuanto el motor quede libre…',
@@ -218,15 +310,29 @@
         },
         // Lleva el progreso real del servidor (0–1) al tramo de la barra que ocupa la separación
         applyServerProgress(session) {
+            this.isDownloadingLink = session.status === 'downloading';
+            if (session.original_filename && session.source_url) {
+                // Con un enlace, el nombre pasa del sitio al título en cuanto el servidor lo conoce
+                this.processingTitle = projectName(session.original_filename);
+            }
+            if (session.status === 'downloading') {
+                this.processingStep = this.linkPhaseLabels[session.phase] || this.linkPhaseLabels.resolving;
+                if (typeof session.progress === 'number') {
+                    this.stopProgressTimer();
+                    this.processingProgress = Math.max(this.processingProgress, 100 * session.progress);
+                }
+                this.syncTabTitle();
+                return;
+            }
             if (session.status === 'queued') {
                 this.processingStep = this.phaseLabels.queued;
                 return;
             }
             if (typeof session.progress !== 'number') return;  // sin dato: sigue la animación de respaldo
             this.stopProgressTimer();
-            const span = 100 - this.SEPARATION_START;
+            const span = 100 - this.separationStart;
             // Nunca hacia atrás: la animación previa pudo dejar la barra algo por delante
-            this.processingProgress = Math.max(this.processingProgress, this.SEPARATION_START + span * session.progress);
+            this.processingProgress = Math.max(this.processingProgress, this.separationStart + span * session.progress);
             this.processingStep = this.phaseLabels[session.phase] || this.processingStep;
             this.syncTabTitle();
         },
@@ -252,7 +358,7 @@
         // Muestra el porcentaje también en la pestaña del navegador
         syncTabTitle() {
             document.title = this.isProcessing
-                ? 'Separando ' + Math.round(this.processingProgress) + ' % – ' + this._baseTitle
+                ? (this.isDownloadingLink ? 'Descargando ' : 'Separando ') + Math.round(this.processingProgress) + ' % – ' + this._baseTitle
                 : this._baseTitle;
         },
         finishProcessing() {
@@ -260,6 +366,7 @@
             this.isProcessing = false;
             this.canCancel = false;
             this.isCancelling = false;
+            this.isDownloadingLink = false;
             this.syncTabTitle();
         },
         // Espera el final de la separación ya encolada y muestra el resultado o vuelve al archivo
@@ -288,6 +395,8 @@
             localStorage.removeItem(this.PENDING_KEY);
             this.finishProcessing();
             this.processingProgress = 0;
+            // Con un enlace se vuelve al campo con el mismo enlace: «Descargar y separar» lo pide de nuevo
+            if (this.source === 'url') return;
             this.selectedFile = { ...this.selectedFile, sessionId: session.session_id };
         },
         async completeSeparation(session) {
@@ -354,24 +463,32 @@
                 this.showDecisionModal = true;
                 return;
             }
+            if (session.source_url) {
+                // Vino de un enlace: se vuelve a esa pestaña con el enlace, para reintentar o seguir
+                this.source = 'url';
+                this.linkUrl = session.source_url;
+            }
             if (session.status === 'error') {
                 localStorage.removeItem(this.PENDING_KEY);
                 this.retryFileName = session.original_filename;
                 this.setError(session.error_message || 'Algo salió mal al separar. Vuelve a intentarlo.', session.error_code || 'unknown', session.session_id);
                 return;
             }
-            if (session.status !== 'queued' && session.status !== 'processing') {
+            if (!['downloading', 'queued', 'processing'].includes(session.status)) {
                 localStorage.removeItem(this.PENDING_KEY);
                 return;
             }
 
             // El archivo local ya no está (solo su nombre en el servidor): se muestra la tarjeta de proceso
-            const ext = session.original_filename.split('.').pop() || '';
-            this.selectedFile = { name: session.original_filename, sizeFormatted: '', extension: ext.toUpperCase(), raw: null };
+            if (!session.source_url) {
+                const ext = session.original_filename.split('.').pop() || '';
+                this.selectedFile = { name: session.original_filename, sizeFormatted: '', extension: ext.toUpperCase(), raw: null };
+            }
+            this.processingTitle = projectName(session.original_filename);
             this.sessionId = session.session_id;
             this.isProcessing = true;
             this.clearError();
-            this.processingProgress = this.SEPARATION_START;
+            this.processingProgress = session.status === 'downloading' ? 0 : this.separationStart;
             this.processingStep = this.phaseLabels.separating;
             this.applyServerProgress(session);
             this.syncTabTitle();
@@ -382,16 +499,49 @@
             }
             // Si terminó o falló, el selector se vacía: sin el archivo en el navegador no se puede
             // volver a subir. Si se canceló, se conserva: reintentar usa la copia del servidor
-            if (!this.selectedFile.sessionId) this.selectedFile = null;
+            if (this.selectedFile && !this.selectedFile.sessionId) this.selectedFile = null;
+        },
+
+        // Enlace (paso 12): el servidor descarga y separa en segundo plano; aquí se sigue igual que una separación
+        async startLinkSeparation() {
+            const link = this.link;
+            if (!link.valid || this.isProcessing) return;
+            this.linkUrl = link.url;  // p. ej. con https:// si se pegó sin él
+            this.isProcessing = true;
+            this.isDownloadingLink = true;
+            this.clearError();
+            this.sessionId = '';
+            this.processingTitle = link.host;
+            this.processingProgress = 0;
+            this.processingStep = this.linkPhaseLabels.resolving;
+            this.syncTabTitle();
+            try {
+                const res = await fetch('/api/sessions/from-url', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url: link.url, profile: this.profile }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw this.apiError(data.detail || 'No se pudo empezar la descarga. Vuelve a intentarlo.', data.code);
+                this.sessionId = data.session_id;
+                // Se guarda para retomarla si se recarga la página, como una separación en cola
+                localStorage.setItem(this.PENDING_KEY, this.sessionId);
+                this.applyServerProgress(data);
+                await this.followSeparation();
+            } catch (err) {
+                this.failSeparation(err);
+            }
         },
 
         async startSeparation() {
+            if (this.source === 'url') return this.startLinkSeparation();
             if (!this.selectedFile || this.isProcessing) return;
             // Tras cancelar, la canción ya está en el servidor: se reintenta sin volver a subirla
             const uploadedId = this.selectedFile.sessionId;
             if (!this.selectedFile.raw && !uploadedId) return;
             this.isProcessing = true;
             this.clearError();
+            this.processingTitle = this.selectedFile.name;
             this.processingProgress = 5;
             this.processingStep = 'Subiendo y comprobando el audio…';
             this.syncTabTitle();
@@ -419,7 +569,7 @@
                     this.sessionId = session.session_id;
                 }
 
-                this.processingProgress = Math.max(this.processingProgress, this.SEPARATION_START);
+                this.processingProgress = Math.max(this.processingProgress, this.separationStart);
                 this.processingStep = this.phaseLabels.separating;
                 this.creepProgress(95);
 
@@ -469,7 +619,7 @@
             <!-- Calidad de la separación (paso 11): más calidad, más tiempo. Solo con una canción elegida, que es
                  cuando hay algo que decidir y su duración permite estimar cuánto tardará cada opción.
                  Radios nativos (flechas del teclado incluidas) con la forma del selector de origen. -->
-            <fieldset x-show="selectedFile && !isProcessing" x-cloak class="mt-6 2xl:mt-8 compact:mt-4 mx-auto w-full max-w-xl">
+            <fieldset x-show="canStart && !isProcessing" x-cloak class="mt-6 2xl:mt-8 compact:mt-4 mx-auto w-full max-w-xl">
                 <legend class="mb-2 w-full text-center text-sm text-ink-2">Calidad de la separación</legend>
                 <div class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-ink/[0.06]">
                     <template x-for="option in profiles" :key="option.key">
@@ -486,10 +636,10 @@
             <!-- Acción principal. Mientras se separa queda desactivada en el mismo sitio (sin saltos de diseño):
                  el progreso y Cancelar están en la tarjeta. -->
             <div class="mt-6 2xl:mt-8 compact:mt-4 flex justify-center">
-                <button type="button" @click="startSeparation()" :disabled="!selectedFile || isProcessing"
+                <button type="button" @click="startSeparation()" :disabled="!canStart || isProcessing"
                     class="w-full sm:w-auto sm:min-w-[240px] 2xl:min-w-[280px] h-12 2xl:h-14 px-8 2xl:text-base rounded-full bg-accent text-white text-[15px] font-semibold shadow-card transition-colors enabled:hover:bg-accent-hover enabled:cursor-pointer disabled:opacity-45 disabled:shadow-none"
-                    :class="isProcessing ? 'cursor-progress' : (!selectedFile ? 'cursor-not-allowed' : '')"
-                    x-text="isProcessing ? 'Separando…' : 'Separar pistas'">
+                    :class="isProcessing ? 'cursor-progress' : (!canStart ? 'cursor-not-allowed' : '')"
+                    x-text="isProcessing ? busyLabel : (source === 'url' ? 'Descargar y separar' : 'Separar pistas')">
                     Separar pistas
                 </button>
             </div>

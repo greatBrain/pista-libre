@@ -25,12 +25,28 @@ def _decision_dialog(html: str) -> str:
     return html[start:html.index("</dialog>", start)]
 
 
-def test_link_source_is_shown_disabled_until_it_exists(home_html: str) -> None:
-    """La descarga por enlace (paso 12) no existe aún: la pestaña no puede parecer usable."""
-    tab = re.search(r'<button[^>]*id="source-tab-url"[^>]*>', home_html).group(0)
-    assert " disabled" in tab and 'aria-disabled="true"' in tab
-    assert "Próximamente" in home_html
-    assert 'id="audio-url-input"' not in home_html  # sin campo que no hace nada
+@pytest.mark.parametrize("installed", [True, False])
+def test_link_tab_depends_on_yt_dlp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: bool) -> None:
+    """Con yt-dlp, la pestaña "Desde enlace" funciona y tiene su campo y el aviso de derechos; sin él, se ve
+    desactivada y dice por qué (no "Próximamente": el paso 12 ya existe)."""
+    monkeypatch.setattr("backend.main.link_download_available", lambda: installed)
+    import backend.main as main
+
+    main.templates.env.globals["link_download_available"] = lambda: installed
+    try:
+        app.dependency_overrides[get_storage_manager] = lambda: StorageManager(storage_dir=tmp_path)
+        html = TestClient(app).get("/").text
+    finally:
+        app.dependency_overrides.clear()
+        main.templates.env.globals["link_download_available"] = main.link_download_available
+    tab = re.search(r'<button[^>]*id="source-tab-url"[^>]*>', html).group(0)
+    assert "Próximamente" not in html
+    assert 'id="link-url"' in html and "Usa solo contenido que tengas derecho a descargar." in html
+    if installed:
+        assert not re.search(r"\sdisabled[\s>]", tab) and "selectSource('url')" in tab
+    else:
+        assert re.search(r"\sdisabled[\s>]", tab) and 'aria-disabled="true"' in tab
+        assert "Requiere yt-dlp" in html
 
 
 def test_every_download_in_the_result_dialog_is_served_by_the_server(home_html: str) -> None:
@@ -161,3 +177,23 @@ def test_projects_panel_shows_storage_and_warns_when_uploads_are_blocked(tmp_pat
 
     assert "Sin espacio para subir canciones. Borra proyectos antiguos." in panel
 
+
+
+def test_main_component_reaches_the_browser_whole(home_html: str) -> None:
+    """El componente de la página vive dentro del atributo x-data="{...}": unas comillas dobles en su código
+    (un comentario basta) cortan el atributo y Alpine no arranca, sin ningún error en la consola."""
+    from html.parser import HTMLParser
+
+    found: list[str] = []
+
+    class Finder(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            for name, value in attrs:
+                if name == "x-data" and value and "selectSource" in value:
+                    found.append(value)
+
+    Finder().feed(home_html)
+    assert len(found) == 1
+    component = found[0].strip()
+    assert component.startswith("{") and component.endswith("}")
+    assert "startLinkSeparation" in component and "applyServerProgress" in component

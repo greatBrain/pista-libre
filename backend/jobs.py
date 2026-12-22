@@ -1,6 +1,6 @@
-"""Cola de separación en segundo plano: un solo worker, una canción cada vez.
+"""Colas de trabajo en segundo plano: separación (un worker) y descarga por enlace (paso 12).
 
-Por qué un solo worker:
+Por qué la separación tiene un solo worker:
 - El Separator de Demucs es un objeto compartido (modelo + callback de progreso).
 - PyTorch ya reparte cada separación entre todos los hilos de CPU asignados
   (torch.set_num_threads): dos a la vez solo competirían por los mismos núcleos.
@@ -12,6 +12,10 @@ el lifespan los vuelve a encolar en el siguiente arranque.
 Cancelar (paso 07): un trabajo en espera se descarta sin llegar a empezar; uno en curso no se
 puede interrumpir desde fuera del hilo, así que se marca y la propia tarea consulta la marca en
 sus puntos de control (el callback de Demucs, entre segmentos) y se detiene.
+
+La descarga por enlace usa su propia cola (download_queue): es trabajo de red, no de CPU. Si compartiera
+la de separación, una canción de 10 min separándose retendría una descarga de segundos, y una conexión
+lenta retendría la CPU sin usarla. Con dos colas, la canción B se descarga mientras A se separa.
 """
 import logging
 import threading
@@ -28,23 +32,35 @@ class CancelOutcome(Enum):
     NOT_PENDING = "not_pending"  # no estaba en la cola: no hay nada que cancelar
 
 
-class SeparationQueue:
-    """Cola FIFO de separaciones con un único hilo de trabajo y sin duplicados."""
+class QueueFullError(Exception):
+    """La cola ya tiene max_pending trabajos en espera o en curso: no acepta más por ahora."""
 
-    def __init__(self) -> None:
+
+class JobQueue:
+    """Cola FIFO por sesión, con `workers` hilos de trabajo, sin duplicados y, opcionalmente, con tope."""
+
+    def __init__(self, name: str = "separation", workers: int = 1, max_pending: Optional[int] = None) -> None:
+        self._name = name
+        self._workers = max(1, workers)
+        # Tope de trabajos en espera o en curso: protege la red y el disco frente a una ráfaga de peticiones
+        self._max_pending = max_pending
         self._lock = threading.Lock()
         self._executor: Optional[ThreadPoolExecutor] = None
         self._pending: dict[str, Future] = {}  # en espera o en curso
         self._cancel_requested: set[str] = set()  # en curso, con cancelación pedida
 
     def submit(self, session_id: str, task: Callable[[str], object]) -> bool:
-        """Encola task(session_id). Retorna False si esa sesión ya está en espera o en curso."""
+        """Encola task(session_id). Retorna False si esa sesión ya está en espera o en curso.
+
+        Lanza QueueFullError si la cola tiene tope y está llena."""
         with self._lock:
             if session_id in self._pending:
                 return False
+            if self._max_pending is not None and len(self._pending) >= self._max_pending:
+                raise QueueFullError(f"La cola {self._name} está llena ({self._max_pending})")
             if self._executor is None:
                 # Se crea al primer uso: tras un apagado (p. ej. entre tests) vuelve a aceptar trabajos
-                self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="separation")
+                self._executor = ThreadPoolExecutor(max_workers=self._workers, thread_name_prefix=self._name)
             self._pending[session_id] = self._executor.submit(self._run, session_id, task)
             return True
 
@@ -74,7 +90,7 @@ class SeparationQueue:
         except Exception:
             # Un hilo de fondo no tiene a quién propagar el error: la tarea ya dejó la sesión en
             # estado "error"; aquí solo queda registrarlo para no perderlo en silencio
-            logger.exception("La separación en segundo plano de %s falló", session_id)
+            logger.exception("El trabajo en segundo plano (%s) de %s falló", self._name, session_id)
         finally:
             with self._lock:
                 self._pending.pop(session_id, None)
@@ -95,4 +111,6 @@ class SeparationQueue:
             executor.shutdown(wait=False, cancel_futures=True)
 
 
-separation_queue = SeparationQueue()
+separation_queue = JobQueue("separation")
+# Dos descargas a la vez: el ancho de banda se reparte y la tercera espera; tope de 6 entre espera y curso
+download_queue = JobQueue("download", workers=2, max_pending=6)

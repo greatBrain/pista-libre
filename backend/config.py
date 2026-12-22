@@ -96,6 +96,21 @@ class Settings(BaseModel):
     waveform_timeout_seconds: float = 60.0  # decodificar una pista para dibujar su forma de onda
     chunk_read_size_bytes: int = 64 * 1024  # 64 KB tamaño de bloque para streaming seguro anti-OOM
 
+    # Descarga por enlace (paso 12). Mismos límites que una subida: 150 MB y max_duration_seconds.
+    # Extensiones que puede traer una descarga además de las de subida: YouTube y otros sitios sirven
+    # Opus en WebM, Wikimedia sirve .oga y un vídeo sin pista de audio aparte llega como .mp4. Demucs y
+    # ffprobe las leen con FFmpeg; no se recodifican (se perdería calidad antes de separar).
+    downloaded_audio_extensions: set[str] = {".webm", ".opus", ".oga", ".mp4"}
+    max_url_length: int = 2048
+    download_socket_timeout_seconds: float = 20.0  # sin respuesta del sitio en este tiempo: error de red
+    # Tope de la descarga completa: una conexión que no se corta pero apenas avanza no la bloquea para siempre
+    download_deadline_seconds: float = 600.0
+
+    @property
+    def original_audio_extensions(self) -> set[str]:
+        """Las que puede tener el original de una sesión: subido o descargado."""
+        return self.allowed_audio_extensions | self.downloaded_audio_extensions
+
     # Configuración del motor de separación (Real por defecto; configurable vía MOCK_DEMUCS=true)
     mock_demucs: bool = os.getenv("MOCK_DEMUCS", "false").lower() in {"1", "true", "yes"}
     # Perfil de calidad de las separaciones que no piden otro (fast por defecto: el más rápido)
