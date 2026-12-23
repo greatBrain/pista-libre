@@ -295,43 +295,6 @@ def separate_session_audio(
 
 
 @router.post(
-    "/{session_id}/reseparate",
-    response_model=SessionResponse,
-    status_code=status.HTTP_200_OK,
-    summary="Separar de nuevo la canción de una sesión con otro perfil, como un proyecto nuevo",
-    responses={
-        202: {"model": SessionResponse, "description": "Encolada: consultar GET /sessions/{id} con el id devuelto"},
-        507: {"description": "El servidor no tiene espacio libre en disco"},
-    },
-)
-def reseparate_session_audio(
-    session_id: str,
-    response: Response,
-    profile: ProfileKey = Query(..., description="Perfil de calidad de la nueva versión: fast, balanced o max"),
-    audio_service: AudioService = Depends(get_audio_service),
-) -> SessionResponse:
-    """Copia el audio original en una sesión nueva y la separa con `profile`; la sesión de origen no cambia.
-
-    - 200: esa versión ya existía (misma canción y mismo perfil): se retorna, y la copia se descarta.
-    - 202: la nueva versión queda en la cola; el progreso se consulta con GET.
-    """
-    try:
-        copy = audio_service.storage.copy_session(session_id)
-        session = audio_service.enqueue_separation(copy.session_id, profile)
-    except SessionNotFoundError:
-        raise _not_found()
-    except InsufficientStorageError as exc:
-        raise ApiError(status.HTTP_507_INSUFFICIENT_STORAGE, exc.code, str(exc))
-    except StorageError as error:
-        logger.exception("No se pudo separar %s con el perfil %s", session_id, profile.value)
-        code, message = humanize_error(error)
-        raise ApiError(status.HTTP_500_INTERNAL_SERVER_ERROR, code.value, message)
-    if session.status in (SessionStatus.QUEUED, SessionStatus.PROCESSING):
-        response.status_code = status.HTTP_202_ACCEPTED
-    return session
-
-
-@router.post(
     "/{session_id}/cancel",
     response_model=SessionResponse,
     status_code=status.HTTP_202_ACCEPTED,

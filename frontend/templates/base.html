@@ -8,7 +8,7 @@
 
     <link rel="icon" href="/assets/img/icons/music-symbol.svg">
 
-    <!-- Tema antes de pintar nada: la elección guardada o, si no hay, la del sistema (evita el destello claro) -->
+    {# Tema antes de pintar nada: la elección guardada o, si no hay, la del sistema (evita el destello claro) #}
     <script>
         (function () {
             var root = document.documentElement;
@@ -46,11 +46,11 @@
         })();
     </script>
 
-    <!-- Tipografía Inter (la fuente de GNOME, Adwaita Sans, deriva de ella) -->
+    {# Tipografía Inter (la fuente de GNOME, Adwaita Sans, deriva de ella) #}
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <!-- Tailwind CSS v3 vía CDN -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    {# Tailwind CSS v3 vía CDN #}
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = {
@@ -75,6 +75,14 @@
                             hover: 'rgb(var(--c-accent-hover) / <alpha-value>)',
                             ink: 'rgb(var(--c-accent-ink) / <alpha-value>)',
                         },
+                        // Selección: la activa usa .src-on / .qual-on / .nav-on (style.css); al pasar, bg-select-hover
+                        select: {
+                            hover: 'rgb(var(--c-select-hover) / <alpha-value>)',
+                        },
+                        danger: {
+                            DEFAULT: 'rgb(var(--c-danger) / <alpha-value>)',
+                            fill: 'rgb(var(--c-danger-fill) / <alpha-value>)',
+                        },
                         stem: {
                             vocals: 'rgb(var(--c-stem-vocals) / <alpha-value>)',
                             drums: 'rgb(var(--c-stem-drums) / <alpha-value>)',
@@ -96,35 +104,31 @@
                 function ({ addVariant }) {
                     // 'html &' sube la especificidad para ganar a lg:/xl:, que el CDN emite después.
                     addVariant('compact', '@media (min-width: 768px) and (max-height: 1050px) { html & }');
-                    addVariant('compact-xl', '@media (min-width: 1280px) and (max-height: 1050px) { html & }');
                 },
             ],
         }
     </script>
 
-    <!-- Estilos externos desacoplados -->
+    {# Estilos externos desacoplados #}
     <link rel="stylesheet" href="{{ asset_url('/static/css/style.css') }}">
-    <!-- Howler.js: Motor de audio Web Audio API para salas multitrack -->
-    <script defer src="https://cdn.jsdelivr.net/npm/howler@2.2.4/dist/howler.min.js"></script>
-    <!-- Controlador cliente de Pista Libre -->
+    {# Scripts propios de una página (la sala de ensayo carga aquí Howler), antes de app.js #}
+    {% block page_scripts %}{% endblock %}
+    {# Controlador cliente de Pista Libre #}
     <script defer src="{{ asset_url('/static/js/app.js') }}"></script>
-    <!-- Alpine.js: Interactividad ligera de UI local -->
+    {# Alpine.js: Interactividad ligera de UI local #}
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
 </head>
 
 <body class="h-full font-sans bg-window text-ink antialiased selection:bg-accent/20 flex flex-col"
     x-data="{ mobileMenuOpen: false }">
 
-    <!-- Navbar superior horizontal en Desktop y cabecera móvil -->
+    {# Navbar superior horizontal en Desktop y cabecera móvil #}
     {% include "components/navbar.html" %}
 
-    <!-- Contenedor del contenido principal centrado horizontalmente a pantalla completa -->
+    {# Contenedor del contenido principal centrado horizontalmente a pantalla completa #}
     <main class="flex-1 overflow-y-auto">
         {% block content %}{% endblock %}
     </main>
-
-    <!-- Barra inferior de reproducción flotante (centrada en pantalla completa) -->
-    {% block footer %}{% endblock %}
 
 </body>
 

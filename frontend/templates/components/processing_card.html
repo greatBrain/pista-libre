@@ -10,7 +10,7 @@
         </span>
         <div class="flex-1 min-w-0">
             <p class="text-[17px] 2xl:text-xl font-semibold text-ink truncate" x-text="processingTitle" :title="processingTitle"></p>
-            <!-- Solo la fase se anuncia a lectores de pantalla; el porcentaje cambiaría demasiado a menudo -->
+            {# Solo la fase se anuncia a lectores de pantalla; el porcentaje cambiaría demasiado a menudo #}
             <p class="text-sm text-ink-2 truncate" role="status" x-text="processingStep"></p>
         </div>
         <span class="shrink-0 text-[17px] 2xl:text-xl font-semibold text-ink tabular-nums" x-text="Math.round(processingProgress) + ' %'"></span>
@@ -22,7 +22,7 @@
             <div class="h-full rounded-full bg-accent transition-[width] duration-700 ease-out"
                 :style="`width: ${processingProgress}%`"></div>
         </div>
-        <!-- Cancelar: detiene la descarga o Demucs en el servidor; la canción (o el enlace) queda lista para reintentar -->
+        {# Cancelar: detiene la descarga o Demucs en el servidor; la canción (o el enlace) queda lista para reintentar #}
         <button type="button" x-show="canCancel" @click.stop="cancelSeparation()" :disabled="isCancelling"
             class="shrink-0 h-8 px-3 rounded-lg hover:bg-ink/10 text-sm font-semibold text-ink-2 hover:text-ink transition-colors cursor-pointer disabled:cursor-wait disabled:opacity-60"
             :title="isDownloadingLink ? 'Detener la descarga' : 'Detener la separación'">

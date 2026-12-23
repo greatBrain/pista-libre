@@ -46,7 +46,6 @@ class ErrorCode(str, Enum):
 
 MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.UNREADABLE_AUDIO: "No pudimos leer este archivo. Prueba exportarlo como MP3 o WAV.",
-    # El plan sugería "Prueba el perfil Rápido": ese perfil no existe hasta el paso 11
     ErrorCode.OUT_OF_MEMORY: "La canción es demasiado larga para la memoria de este equipo. Prueba con una canción más corta.",
     ErrorCode.MODEL_UNAVAILABLE: "Falta descargar el modelo de IA y no hay conexión a internet.",
     ErrorCode.DISK_FULL: "No queda espacio en disco. Borra proyectos antiguos.",

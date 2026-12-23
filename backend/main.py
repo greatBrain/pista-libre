@@ -36,7 +36,7 @@ from backend.jobs import download_queue, separation_queue
 from backend.link_download import JS_RUNTIMES, link_download_available
 from backend.link_import import LinkImportService
 from backend.schemas import SessionResponse
-from backend.storage_manager import StorageManager, SessionNotFoundError, ffprobe_available
+from backend.storage_manager import StorageManager, SessionNotFoundError, ffprobe_available, format_minutes
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +122,7 @@ templates.env.globals["upload_limits"] = {
     "max_minutes": settings.max_duration_seconds // 60,
     "max_bytes": settings.max_upload_size_bytes,
     "max_mb": settings.max_upload_size_bytes // (1024 * 1024),
+    "extensions": sorted(settings.allowed_audio_extensions),
 }
 # Nombre de cada perfil de calidad, para "Mis proyectos" (dos versiones de una canción se distinguen por él)
 templates.env.globals["profile_labels"] = {key.value: profile.label for key, profile in PROFILES.items()}
@@ -129,7 +130,6 @@ templates.env.globals["profile_labels"] = {key.value: profile.label for key, pro
 templates.env.globals["asset_url"] = make_asset_url({
     "/static/css/": settings.frontend_dir / "css",
     "/static/js/": settings.frontend_dir / "js",
-    "/assets/": settings.frontend_dir / "assets",
 })
 
 # 4. Montaje de archivos estáticos y almacenamiento de audio
@@ -192,22 +192,16 @@ templates.env.globals["link_download_available"] = link_download_available
 
 def _format_duration(seconds: float | None) -> str:
     """Formatea segundos como M:SS. Sin dato (sesiones antiguas o modo mock) retorna '--:--'."""
-    total = int(round(seconds or 0))
-    if total <= 0:
-        return "--:--"
-    return f"{total // 60}:{total % 60:02d}"
+    return format_minutes(seconds) if seconds and round(seconds) > 0 else "--:--"
 
 
-def _empty_song_info(title: str, duration: str) -> dict:
-    """Contrato de una sala sin audio (sin ?session= o con una sesión inexistente)."""
-    return {
-        "id": "custom",
-        "title": title,
-        "duration": duration,
-        "stems": {name: "" for name in STEM_NAMES},
-        "stems_ready": False,
-        "real_stems": {name: False for name in STEM_NAMES},
-    }
+# El panel "Mis proyectos" y la sala muestran la misma duración (redondeada, no truncada)
+templates.env.globals["format_duration"] = _format_duration
+
+
+def _empty_song_info(title: str) -> dict:
+    """Sala sin audio (sin ?session= o con una sesión inexistente): la plantilla solo pinta el estado vacío."""
+    return {"id": "custom", "title": title}
 
 
 def _projects_panel_context(storage: StorageManager) -> dict:
@@ -216,7 +210,7 @@ def _projects_panel_context(storage: StorageManager) -> dict:
 
 
 @app.get("/", response_class=HTMLResponse, tags=["Frontend"])
-async def serve_home(
+def serve_home(
     request: Request,
     storage: StorageManager = Depends(get_storage_manager),
 ) -> HTMLResponse:
@@ -250,7 +244,7 @@ def _separation_profiles(storage: StorageManager) -> list[dict]:
 
 
 @app.get("/partials/projects", response_class=HTMLResponse, include_in_schema=False)
-async def serve_projects_panel(
+def serve_projects_panel(
     request: Request,
     storage: StorageManager = Depends(get_storage_manager),
 ) -> HTMLResponse:
@@ -264,7 +258,7 @@ async def serve_projects_panel(
 
 
 @app.get("/practice", response_class=HTMLResponse, tags=["Frontend"])
-async def serve_practice(
+def serve_practice(
     request: Request,
     session: str | None = None,
     storage: StorageManager = Depends(get_storage_manager),
@@ -289,14 +283,13 @@ async def serve_practice(
                 "stems": {name: stem_urls[name] or original_url for name in STEM_NAMES},
                 "stems_ready": all(real_stems.values()),
                 "real_stems": real_stems,
-                "profile": user_session.profile.value,
                 "duration_seconds": user_session.duration_seconds,
             }
         except (SessionNotFoundError, OSError):
-            song_info = _empty_song_info(title="Proyecto no encontrado", duration="0:00")
+            song_info = _empty_song_info(title="Proyecto no encontrado")
     else:
         # Sin sesión seleccionada: sin título; la plantilla muestra "Elige un proyecto" (sin audio ni duración)
-        song_info = _empty_song_info(title="", duration="0:00")
+        song_info = _empty_song_info(title="")
 
     return templates.TemplateResponse(
         request=request,
@@ -304,8 +297,6 @@ async def serve_practice(
         context={
             "active_tab": "practice",
             "song_info": song_info,
-            # Separar la canción en otra calidad (como un proyecto nuevo), con el tiempo estimado de cada una
-            "separation_profiles": _separation_profiles(storage),
             # Panel lateral "Mis proyectos": cambiar de sesión sin volver al inicio
             **_projects_panel_context(storage),
             "active_session_id": None if song_info["id"] == "custom" else song_info["id"],
@@ -325,61 +316,39 @@ STEM_FILE_MAP = {
 
 
 @app.get("/download/{filename}", tags=["Audio"])
-async def download_stem(
+def download_stem(
     filename: str,
-    session: str | None = None,
+    session: str,
     storage: StorageManager = Depends(get_storage_manager),
 ) -> Response:
-    """Permite descargar las pistas individuales o el paquete ZIP completo de la sesión."""
-    valid_files = set(STEM_FILE_MAP.keys()) | {"stems-completos.zip"}
-    if filename not in valid_files:
+    """Descarga una pista de la sesión o el ZIP con las cuatro. Síncrona: lee de disco en el threadpool."""
+    if filename != "stems-completos.zip" and filename not in STEM_FILE_MAP:
         raise HTTPException(status_code=404, detail="Pista no encontrada.")
+    try:
+        storage.get_session(session)
+    except SessionNotFoundError:
+        raise HTTPException(status_code=404, detail="Sesión no encontrada.")
 
-    stems_dir: Path | None = None
-    if session:
-        try:
-            storage.get_session(session)
-            candidate_dir = storage.storage_dir / session / "stems"
-            if candidate_dir.is_dir():
-                stems_dir = candidate_dir
-        except SessionNotFoundError:
-            raise HTTPException(status_code=404, detail="Sesión no encontrada.")
+    stems_dir = storage.storage_dir / session / "stems"
+    wanted = STEM_FILE_MAP if filename == "stems-completos.zip" else {filename: STEM_FILE_MAP[filename]}
+    if not all((stems_dir / disk_name).is_file() for disk_name in wanted.values()):
+        raise HTTPException(status_code=404, detail="Las pistas de esta sesión aún no están listas.")
 
-    # Descarga del paquete completo comprimido (.ZIP)
-    if filename == "stems-completos.zip":
-        zip_buffer = io.BytesIO()
-        with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
-            for friendly_name, disk_name in STEM_FILE_MAP.items():
-                stem_path = stems_dir / disk_name if stems_dir else None
-                if stem_path and stem_path.is_file():
-                    zip_file.write(stem_path, arcname=friendly_name)
-                else:
-                    zip_file.writestr(
-                        friendly_name,
-                        b"ID3\x04\x00\x00\x00\x00\x00\x00Pista Libre " + friendly_name.encode(),
-                    )
-        return Response(
-            content=zip_buffer.getvalue(),
-            media_type="application/zip",
-            headers={"Content-Disposition": f"attachment; filename={filename}"},
-        )
+    if filename != "stems-completos.zip":
+        return FileResponse(path=stems_dir / wanted[filename], media_type="audio/mpeg", filename=filename)
 
-    # Descarga de stem individual MP3 desde disco si existe
-    disk_filename = STEM_FILE_MAP[filename]
-    if stems_dir and (stems_dir / disk_filename).is_file():
-        return FileResponse(
-            path=stems_dir / disk_filename,
-            media_type="audio/mpeg",
-            filename=filename,
-        )
-
-    dummy_audio_bytes = b"ID3\x04\x00\x00\x00\x00\x00\x00Pista Libre " + filename.encode()
+    # Sin comprimir: los MP3 ya están comprimidos y DEFLATE solo gastaría CPU para ahorrar casi nada
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_STORED) as zip_file:
+        for friendly_name, disk_name in STEM_FILE_MAP.items():
+            zip_file.write(stems_dir / disk_name, arcname=friendly_name)
     return Response(
-        content=dummy_audio_bytes,
-        media_type="audio/mpeg",
+        content=zip_buffer.getvalue(),
+        media_type="application/zip",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
 
+
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("backend.main:app", host="127.0.0.1", port=8000, reload=True)
+    uvicorn.run("backend.main:app", host="0.0.0.0", port=8000, reload=True)

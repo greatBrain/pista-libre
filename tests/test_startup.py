@@ -8,7 +8,6 @@ Riesgos mitigados:
 """
 import threading
 import time
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,12 +18,6 @@ from backend.config import PROFILES, settings
 from backend.main import app
 from backend.schemas import SessionStatus
 from backend.storage_manager import StorageManager
-
-
-@pytest.fixture()
-def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StorageManager:
-    monkeypatch.setattr(settings, "mock_demucs", True)
-    return StorageManager(storage_dir=tmp_path)
 
 
 def _start_app(storage: StorageManager) -> TestClient:

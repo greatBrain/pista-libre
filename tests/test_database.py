@@ -17,31 +17,14 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.deps import get_audio_service, get_storage_manager
 from backend.audio_service import AudioService
 from backend.config import settings
-from backend.main import _format_duration, app
+from backend.main import _format_duration
 from backend.repository import MIGRATIONS, SessionRepository
-from backend.schemas import SessionResponse, SessionStatus
+from backend.schemas import SessionStatus
 from backend.storage_manager import StorageManager
 
 VALID_MP3_BYTES = b"ID3\x04\x00\x00\x00\x00\x00\x00Pista Libre Database Test"
-
-
-@pytest.fixture()
-def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StorageManager:
-    monkeypatch.setattr(settings, "mock_demucs", True)
-    return StorageManager(storage_dir=tmp_path)
-
-
-@pytest.fixture()
-def client(storage: StorageManager) -> TestClient:
-    audio_service = AudioService(storage_manager=storage)
-    app.dependency_overrides[get_storage_manager] = lambda: storage
-    app.dependency_overrides[get_audio_service] = lambda: audio_service
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
 
 
 def _upload_and_separate(
@@ -63,50 +46,6 @@ def _upload_and_separate(
 
 def test_database_path_is_outside_public_storage() -> None:
     assert not settings.db_path.resolve().is_relative_to(settings.storage_dir.resolve())
-
-
-def test_legacy_public_database_is_moved_to_private_dir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    public_dir = tmp_path / "storage"
-    private_db = tmp_path / "data" / "pista_libre.db"
-    public_dir.mkdir()
-    monkeypatch.setattr(settings, "storage_dir", public_dir)
-    monkeypatch.setattr(settings, "db_path", private_db)
-
-    # Base antigua dentro de la carpeta pública, con una sesión registrada
-    legacy_repo = SessionRepository(db_path=public_dir / "pista_libre.db")
-    legacy_repo.create(SessionResponse(session_id="sesion-previa", original_filename="tema.mp3"))
-
-    manager = StorageManager()
-
-    assert manager.repository.db_path == private_db
-    assert not (public_dir / "pista_libre.db").exists()
-    assert manager.repository.get("sesion-previa") is not None
-
-
-def test_existing_private_database_is_never_overwritten_by_legacy_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    public_dir = tmp_path / "storage"
-    private_db = tmp_path / "data" / "pista_libre.db"
-    public_dir.mkdir()
-    monkeypatch.setattr(settings, "storage_dir", public_dir)
-    monkeypatch.setattr(settings, "db_path", private_db)
-
-    SessionRepository(db_path=private_db).create(
-        SessionResponse(session_id="sesion-actual", original_filename="actual.mp3")
-    )
-    SessionRepository(db_path=public_dir / "pista_libre.db").create(
-        SessionResponse(session_id="sesion-antigua", original_filename="antigua.mp3")
-    )
-
-    manager = StorageManager()
-
-    assert manager.repository.db_path == private_db
-    assert manager.repository.get("sesion-actual") is not None
-    assert manager.repository.get("sesion-antigua") is None
-    assert (public_dir / "pista_libre.db").exists()  # se conserva para revisión manual
 
 
 # ============================================================================

@@ -28,7 +28,6 @@ from backend.schemas import SessionStatus
 from backend.storage_manager import (
     FileSizeExceededError,
     FileValidationError,
-    SessionNotFoundError,
     StorageManager,
 )
 

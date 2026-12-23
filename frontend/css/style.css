@@ -15,6 +15,22 @@
     --c-accent: 28 113 216;       /* #1c71d8  acción principal (texto blanco 4,77:1) */
     --c-accent-hover: 26 95 180;  /* #1a5fb4 */
     --c-accent-ink: 26 95 180;    /* #1a5fb4  enlaces y texto de acento (6:1) */
+    /* Selección. Un azul por función, misma familia, texto blanco ≥ 4,77:1 en todo su recorrido:
+       --g-primary  azul → índigo en diagonal: solo la acción principal (el único con brillo exterior).
+       --g-nav      azul GNOME vertical: "dónde estás" (vista, proyecto abierto).
+       --g-source   azul marino vertical: de dónde sale el audio (archivo o enlace).
+       --g-quality  índigo vertical, el final del degradado de la acción: cuánto esfuerzo pone la separación.
+       Sin cian ni violeta: son los colores de batería y bajo en las pistas. */
+    --g-primary: linear-gradient(100deg, #1c71d8 0%, #2f66dc 45%, #4a55d4 100%);
+    --g-nav: linear-gradient(180deg, #1c71d8, #1a5fb4);
+    --g-source: linear-gradient(180deg, #2a5aa3, #1d4a8c);
+    --g-quality: linear-gradient(180deg, #4f5ad8, #3f49c2);
+    /* Filo de la tarjeta de entrada: azul claro GNOME → azul → índigo, translúcido para que solo tiña el contorno */
+    --g-rim: linear-gradient(135deg, rgb(98 160 234 / 0.45) 0%, rgb(28 113 216 / 0.28) 50%, rgb(74 85 212 / 0.42) 100%);
+    /* Acciones destructivas (Quitar): --c-danger para el filo, --c-danger-fill de fondo con texto blanco (6,1:1) */
+    --c-danger: 192 28 40;        /* #c01c28  6,1:1 sobre tarjeta */
+    --c-danger-fill: 192 28 40;   /* #c01c28 */
+    --c-select-hover: 223 233 250;/* #dfe9fa  hover de lo no seleccionado: el mismo azul, muy suave */
     /* Pistas: el mismo tono en ambos temas para los discos con icono blanco */
     --c-stem-vocals: 53 132 228;  /* #3584e4 */
     --c-stem-drums: 33 144 164;   /* #2190a4 */
@@ -35,6 +51,9 @@
     --c-accent: 28 113 216;       /* #1c71d8: #3584e4 daría 3,77:1 con texto blanco */
     --c-accent-hover: 53 132 228; /* #3584e4 */
     --c-accent-ink: 120 174 237;  /* #78aeed  (6,8:1 sobre ventana) */
+    --c-danger: 255 123 99;       /* #ff7b63  filo sobre fondo oscuro */
+    --c-danger-fill: 192 28 40;   /* #c01c28 */
+    --c-select-hover: 44 55 72;   /* #2c3748 */
     /* En oscuro la tarjeta ya se separa por luminosidad; la sombra solo la asienta */
     --shadow-card: 0 0 0 1px rgb(0 0 6 / 0.25), 0 1px 3px 1px rgb(0 0 6 / 0.12), 0 2px 6px 2px rgb(0 0 6 / 0.06);
     --shadow-raised: 0 0 0 1px rgb(0 0 6 / 0.4), 0 2px 4px rgb(0 0 6 / 0.2), 0 8px 24px -4px rgb(0 0 6 / 0.35);
@@ -46,11 +65,6 @@
 
 html {
     scroll-behavior: smooth;
-}
-
-body {
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
 }
 
 /* Foco de teclado al estilo libadwaita: contorno del color de acento, separado del elemento.
@@ -148,6 +162,72 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 
 input[type="range"]:focus-visible::-moz-range-thumb {
     box-shadow: 0 0 0 1px rgb(0 0 6 / 0.12), 0 1px 3px rgb(0 0 6 / 0.3), 0 0 0 4px rgb(var(--c-accent-ink) / 0.6);
+}
+
+/* Acción principal de la página (Separar pistas): el acento en degradado hacia índigo, con un borde lavanda.
+   Los dos extremos dan ≥ 4,77:1 con texto blanco (#1c71d8 y #4a55d4: 5,9:1), así que se lee igual en todo
+   el botón. Sin tamaños ni forma: eso lo pone Tailwind en el HTML. Un degradado no se puede animar; el
+   hover oscurece con un filtro, que sí. */
+.btn-primary {
+    background: var(--g-primary);
+    border: 2px solid var(--btn-primary-rim);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 4px 14px -4px rgb(74 85 212 / 0.5);
+    transition: filter 0.15s ease, box-shadow 0.15s ease;
+    --btn-primary-rim: #b9c4fd;  /* lavanda: otro color que el relleno, visible sobre la ventana clara */
+}
+
+.dark .btn-primary {
+    --btn-primary-rim: rgb(185 196 253 / 0.5);  /* sobre fondo oscuro el lavanda pleno brilla demasiado */
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 4px 16px -4px rgb(74 85 212 / 0.55);
+}
+
+.btn-primary:enabled:hover {
+    filter: brightness(0.92);
+}
+
+.btn-primary:enabled:active {
+    filter: brightness(0.86);
+}
+
+.btn-primary:disabled {
+    box-shadow: none;
+}
+
+/* Opción elegida en un selector segmentado: plana y vertical, con filo claro y sombra corta de su tono.
+   Más pequeña y sin diagonal, no compite con la acción principal. */
+.src-on,
+.qual-on,
+.nav-on {
+    color: #fff;
+}
+
+.src-on {
+    background: var(--g-source);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), inset 0 1px 0 rgb(255 255 255 / 0.16), 0 2px 6px -2px rgb(29 74 140 / 0.55);
+}
+
+.qual-on {
+    background: var(--g-quality);
+    box-shadow: inset 0 0 0 1px rgb(185 196 253 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.18), 0 2px 6px -2px rgb(63 73 194 / 0.55);
+}
+
+/* Fila de navegación donde estás (vista o proyecto abierto): azul GNOME, con brillo arriba. */
+.nav-on {
+    background: var(--g-nav);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 2px 6px -2px rgb(28 113 216 / 0.5);
+}
+
+.dark .src-on,
+.dark .qual-on,
+.dark .nav-on {
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), inset 0 1px 0 rgb(255 255 255 / 0.12), 0 2px 6px -2px rgb(0 0 6 / 0.5);
+}
+
+/* Tarjeta de entrada (inicio): filo en degradado en lugar de sombra. Dos fondos: el color de tarjeta
+   recortado al relleno y el degradado al borde, así el filo sigue el radio sin elementos extra. */
+.card-rim {
+    border: 1px solid transparent;
+    background: linear-gradient(rgb(var(--c-card)), rgb(var(--c-card))) padding-box, var(--g-rim) border-box;
 }
 
 /* Diálogos modales nativos: el scroll dentro del diálogo o sobre el fondo no se encadena a la página

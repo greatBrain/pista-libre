@@ -12,7 +12,6 @@ from urllib.error import URLError
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.deps import get_audio_service, get_storage_manager
 from backend.audio_service import AudioProcessingError, AudioService
 from backend.config import settings
 from backend.errors import MESSAGES, ErrorCode, humanize_error
@@ -92,22 +91,6 @@ def test_every_code_has_a_message() -> None:
 # ============================================================================
 # 2. API: mensaje + código, sin detalle técnico; el log conserva la traza
 # ============================================================================
-
-@pytest.fixture()
-def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StorageManager:
-    monkeypatch.setattr(settings, "mock_demucs", True)
-    return StorageManager(storage_dir=tmp_path)
-
-
-@pytest.fixture()
-def client(storage: StorageManager) -> TestClient:
-    service = AudioService(storage_manager=storage)
-    app.dependency_overrides[get_storage_manager] = lambda: storage
-    app.dependency_overrides[get_audio_service] = lambda: service
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
-
 
 def _upload(client: TestClient, name: str = "tema.mp3") -> str:
     res = client.post("/api/sessions/upload", files={"file": (name, MP3_BYTES + name.encode(), "audio/mpeg")})
@@ -223,7 +206,7 @@ def test_error_fields_are_cleared_when_leaving_the_error_state(storage: StorageM
 
 def test_error_notice_offers_retry_or_another_file(client: TestClient) -> None:
     html = client.get("/").text
-    notice = html.split('<!-- Aviso de error')[1].split("</div>\n</div>")[0]
+    notice = html.split('<div x-show="errorMessage"')[1].split("</div>\n</div>")[0]
     assert "retrySeparation()" in notice and "Reintentar" in notice
     assert "Elegir otro archivo" in notice
     assert re.search(r"x-show=\"errorAction", notice)

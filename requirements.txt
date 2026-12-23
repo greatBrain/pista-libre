@@ -6,11 +6,10 @@ python-multipart>=0.0.12
 jinja2>=3.1.4
 python-dotenv>=1.0.0
 
-# Motor de Separación de Audio con IA (Demucs + PyTorch + Codificación MP3)
+# Motor de Separación de Audio con IA (Demucs + PyTorch; el MP3 lo codifica demucs con lameenc, que ya instala)
 torch>=2.2.0
 demucs>=4
-lameenc>=1.7.0
-numpy>=1.26  # picos de la forma de onda (ya la instala torch; se declara porque se usa directamente)
+numpy>=1.26  # picos de la forma de onda (ni torch ni demucs la declaran: hay que instalarla)
 huggingface-hub>=0.25.0
 psutil>=5.9  # núcleos físicos de la CPU para elegir los hilos de PyTorch
 

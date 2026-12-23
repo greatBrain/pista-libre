@@ -16,7 +16,6 @@ import pytest
 from fastapi import UploadFile
 from fastapi.testclient import TestClient
 
-from backend.api.deps import get_audio_service, get_storage_manager
 from backend.audio_service import AudioService
 from backend.config import settings
 from backend.main import app
@@ -24,22 +23,6 @@ from backend.progress import progress_registry
 from backend.storage_manager import StorageManager
 
 MP3_BYTES = b"ID3\x04\x00\x00\x00\x00\x00\x00cancelar"
-
-
-@pytest.fixture()
-def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StorageManager:
-    monkeypatch.setattr(settings, "mock_demucs", True)
-    return StorageManager(storage_dir=tmp_path)
-
-
-@pytest.fixture()
-def client(storage: StorageManager) -> TestClient:
-    service = AudioService(storage_manager=storage)
-    app.dependency_overrides[get_storage_manager] = lambda: storage
-    app.dependency_overrides[get_audio_service] = lambda: service
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
 
 
 def _upload(client: TestClient, name: str) -> str:

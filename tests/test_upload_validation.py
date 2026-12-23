@@ -200,7 +200,7 @@ def test_health_reports_ffmpeg_availability(client: TestClient, monkeypatch: pyt
 
 
 # ============================================================================
-# 3. Límite de tamaño aplicado mientras llega el cuerpo (mejoras 2.5)
+# 3. Límite de tamaño aplicado mientras llega el cuerpo
 # ============================================================================
 
 

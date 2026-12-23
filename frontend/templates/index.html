@@ -1,7 +1,5 @@
 {% extends "base.html" %}
 
-{% block title %}Pista Libre{% endblock %}
-
 {% block content %}
 <div x-data="{
         isProcessing: false,
@@ -35,7 +33,7 @@
         // Con el resto (red, sitio caído, descarga fallida) se puede reintentar el mismo
         linkProblemCodes: ['invalid_url', 'drm_protected', 'playlist', 'live_stream', 'private_or_restricted',
             'too_long', 'too_large', 'unreadable_audio', 'unsupported_format', 'invalid_file', 'out_of_memory'],
-        allowedExtensions: ['.mp3', '.wav', '.flac', '.aac', '.m4a', '.ogg'],
+        allowedExtensions: {{ upload_limits.extensions | tojson | forceescape }},
         // Solo protección: el límite real es la duración, que el servidor comprueba con ffprobe
         maxFileSizeBytes: {{ upload_limits.max_bytes }},
         // Perfil de calidad (paso 11). rtf: segundos de proceso por segundo de audio, medido en las últimas
@@ -599,10 +597,10 @@
         }
     }" class="w-full flex flex-col lg:flex-row min-h-[calc(100vh-3.5rem)]">
 
-    <!-- 1. PANEL LATERAL IZQUIERDO: Mis proyectos (componente compartido con la sala de ensayo) -->
+    {# 1. PANEL LATERAL IZQUIERDO: Mis proyectos (componente compartido con la sala de ensayo) #}
     {% include "components/demo_sessions.html" %}
 
-    <!-- 2. CONTENIDO: una sola tarea, centrada (titular, tarjeta de subida y acción principal) -->
+    {# 2. CONTENIDO: una sola tarea, centrada (titular, tarjeta de subida y acción principal) #}
     {# El ancho crece por tramos con la pantalla (768 px en portátil → 1280 px en 1920+): en pantallas grandes la
        tarea ocupa el espacio en lugar de quedar como una isla. La altura de la zona de soltar crece con la ventana. #}
     <div class="flex-1 min-w-0 bg-window px-4 py-8 sm:px-6 lg:px-10 lg:py-10 xl:px-14 compact:py-6 flex flex-col items-center justify-center">
@@ -616,40 +614,41 @@
                 {% include "components/dropzone.html" %}
             </div>
 
-            <!-- Calidad de la separación (paso 11): más calidad, más tiempo. Solo con una canción elegida, que es
+            {# Calidad de la separación (paso 11): más calidad, más tiempo. Solo con una canción elegida, que es
                  cuando hay algo que decidir y su duración permite estimar cuánto tardará cada opción.
-                 Radios nativos (flechas del teclado incluidas) con la forma del selector de origen. -->
+                 Radios nativos (flechas del teclado incluidas) con la forma del selector de origen. #}
             <fieldset x-show="canStart && !isProcessing" x-cloak class="mt-6 2xl:mt-8 compact:mt-4 mx-auto w-full max-w-xl">
                 <legend class="mb-2 w-full text-center text-sm text-ink-2">Calidad de la separación</legend>
                 <div class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-ink/[0.06]">
                     <template x-for="option in profiles" :key="option.key">
                         <label class="h-12 flex flex-col items-center justify-center rounded-lg text-sm cursor-pointer transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-ink"
-                            :class="profile === option.key ? 'bg-card dark:bg-white/[0.12] shadow-card font-semibold text-ink' : 'font-medium text-ink-2 hover:text-ink'">
+                            :class="profile === option.key ? 'qual-on font-semibold' : 'font-medium text-ink-2 hover:text-ink hover:bg-select-hover'">
                             <input type="radio" name="separation-profile" class="sr-only" :value="option.key" x-model="profile">
                             <span x-text="option.label"></span>
-                            <span x-show="estimateFor(option)" x-text="estimateFor(option)" class="text-xs font-normal text-ink-2 tabular-nums"></span>
+                            <span x-show="estimateFor(option)" x-text="estimateFor(option)" class="text-xs font-normal tabular-nums"
+                                :class="profile === option.key ? 'text-white' : 'text-ink-2'"></span>
                         </label>
                     </template>
                 </div>
             </fieldset>
 
-            <!-- Acción principal. Mientras se separa queda desactivada en el mismo sitio (sin saltos de diseño):
-                 el progreso y Cancelar están en la tarjeta. -->
+            {# Acción principal. Mientras se separa queda desactivada en el mismo sitio (sin saltos de diseño):
+                 el progreso y Cancelar están en la tarjeta. #}
             <div class="mt-6 2xl:mt-8 compact:mt-4 flex justify-center">
                 <button type="button" @click="startSeparation()" :disabled="!canStart || isProcessing"
-                    class="w-full sm:w-auto sm:min-w-[240px] 2xl:min-w-[280px] h-12 2xl:h-14 px-8 2xl:text-base rounded-full bg-accent text-white text-[15px] font-semibold shadow-card transition-colors enabled:hover:bg-accent-hover enabled:cursor-pointer disabled:opacity-45 disabled:shadow-none"
+                    class="w-full sm:w-auto sm:min-w-[240px] 2xl:min-w-[280px] h-12 2xl:h-14 px-8 2xl:text-base rounded-full btn-primary text-white text-[15px] font-semibold enabled:cursor-pointer disabled:opacity-45"
                     :class="isProcessing ? 'cursor-progress' : (!canStart ? 'cursor-not-allowed' : '')"
                     x-text="isProcessing ? busyLabel : (source === 'url' ? 'Descargar y separar' : 'Separar pistas')">
                     Separar pistas
                 </button>
             </div>
 
-            <!-- Lo que se obtiene: las 4 pistas, como información (no se pulsan) -->
+            {# Lo que se obtiene: las 4 pistas, como información (no se pulsan) #}
             {% include "components/stems_overview.html" %}
 
         </div>
     </div>
-    <!-- Componente 3: Hub / Modal de Decisión Post-Separación -->
+    {# Componente 3: Hub / Modal de Decisión Post-Separación #}
     {% include "components/modal_decision.html" %}
 </div>
 {% endblock %}

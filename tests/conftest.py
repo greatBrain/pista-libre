@@ -1,9 +1,16 @@
 """Utilidades compartidas por la suite de pruebas."""
 import time
-from typing import Callable
+from pathlib import Path
+from typing import Callable, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+
+from backend.audio_service import AudioService
+from backend.config import settings
+from backend.api.deps import get_audio_service, get_storage_manager
+from backend.main import app
+from backend.storage_manager import StorageManager
 
 SeparateAndWait = Callable[..., tuple[int, dict]]
 
@@ -31,6 +38,24 @@ def models_on_disk(monkeypatch: pytest.MonkeyPatch) -> None:
     Los tests de la descarga lo cambian con monkeypatch."""
     monkeypatch.setattr("backend.audio_service.weights_cached", lambda model: True)
     monkeypatch.setattr("backend.main.weights_cached", lambda model: True)
+
+
+@pytest.fixture()
+def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StorageManager:
+    """Almacenamiento y base de datos en una carpeta temporal, con Demucs simulado."""
+    monkeypatch.setattr(settings, "mock_demucs", True)
+    return StorageManager(storage_dir=tmp_path)
+
+
+@pytest.fixture()
+def client(storage: StorageManager) -> Iterator[TestClient]:
+    """La app con ese almacenamiento y su servicio de audio (la cola y el ciclo de vida reales)."""
+    service = AudioService(storage_manager=storage)
+    app.dependency_overrides[get_storage_manager] = lambda: storage
+    app.dependency_overrides[get_audio_service] = lambda: service
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
 
 
 @pytest.fixture()

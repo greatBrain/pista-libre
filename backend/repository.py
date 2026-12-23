@@ -162,27 +162,23 @@ class SessionRepository:
 
     def find_ready_by_hash(self, file_hash: str, profile: ProfileKey, exclude_session_id: str) -> list[str]:
         """IDs de las sesiones READY con el mismo audio (hash SHA-256) separado con el mismo perfil."""
-        with self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT session_id FROM sessions
-                WHERE file_hash = ? AND profile = ? AND status = ? AND session_id != ?
-                ORDER BY updated_at DESC
-                """,
-                (file_hash, profile.value, SessionStatus.READY.value, exclude_session_id),
-            ).fetchall()
-        return [r["session_id"] for r in rows]
+        return self._find_ready_by("file_hash", file_hash, profile, exclude_session_id)
 
     def find_ready_by_source(self, source_id: str, profile: ProfileKey, exclude_session_id: str) -> list[str]:
         """IDs de las sesiones READY descargadas del mismo contenido (source_id) y separadas con el mismo perfil."""
+        return self._find_ready_by("source_id", source_id, profile, exclude_session_id)
+
+    def _find_ready_by(self, column: str, value: str, profile: ProfileKey, exclude_session_id: str) -> list[str]:
+        # La columna nunca viene del usuario: solo las dos de arriba, fijas en el código
+        assert column in ("file_hash", "source_id")
         with self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT session_id FROM sessions
-                WHERE source_id = ? AND profile = ? AND status = ? AND session_id != ?
+                WHERE {column} = ? AND profile = ? AND status = ? AND session_id != ?
                 ORDER BY updated_at DESC
                 """,
-                (source_id, profile.value, SessionStatus.READY.value, exclude_session_id),
+                (value, profile.value, SessionStatus.READY.value, exclude_session_id),
             ).fetchall()
         return [r["session_id"] for r in rows]
 

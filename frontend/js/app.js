@@ -13,19 +13,6 @@
 const STEM_KEYS = ["vocals", "drums", "bass", "other"];
 const MAX_DRIFT_SECONDS = 0.035; // 35ms umbral máximo de desfase permitido entre pistas
 
-function parseDurationToSeconds(durationStr) {
-    if (!durationStr || typeof durationStr !== "string" || !durationStr.includes(":")) {
-        return 225;
-    }
-    const parts = durationStr.split(":");
-    const mins = parseInt(parts[0], 10);
-    const secs = parseInt(parts[1], 10);
-    if (Number.isNaN(mins) || Number.isNaN(secs)) {
-        return 225;
-    }
-    return (mins * 60) + secs;
-}
-
 // Barras de la forma de onda, en px CSS: ancho de cada barra y hueco entre barras
 const WAVE_BAR_GAP = 1;
 const WAVE_SLOT = 3;
@@ -146,38 +133,6 @@ const RULER_MIN_GAP = 72;
 // Teclas de la regla de tiempo: segundos que avanza (o retrocede) cada una
 const RULER_KEY_SECONDS = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5, PageUp: 30, PageDown: -30 };
 
-// Menú "Calidad" de la sala: separa la canción en otro perfil como un proyecto nuevo. Si ya existía esa
-// versión, la abre; si queda en la cola, el Inicio la retoma y muestra su progreso
-window.reseparateMenu = function (sessionId, duration) {
-    return {
-        open: false,
-        busy: false,
-        error: "",
-        duration,
-        async separateAs(profile) {
-            this.busy = true;
-            this.error = "";
-            try {
-                const res = await fetch(`/api/sessions/${sessionId}/reseparate?profile=${encodeURIComponent(profile)}`, { method: "POST" });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) {
-                    this.error = data.detail || "No se pudo separar en esa calidad. Vuelve a intentarlo.";
-                } else if (res.status === 202) {
-                    localStorage.setItem(PENDING_SEPARATION_KEY, data.session_id);
-                    window.location.href = "/";
-                    return;
-                } else {
-                    window.location.href = `/practice?session=${encodeURIComponent(data.session_id)}`;
-                    return;
-                }
-            } catch (_) {
-                this.error = "No se pudo conectar con el servidor. Comprueba que Pista Libre sigue en marcha.";
-            }
-            this.busy = false;
-        },
-    };
-};
-
 window.practiceRoom = function () {
     let songConfig = {};
     const dataEl = document.getElementById("song-config-data");
@@ -189,7 +144,8 @@ window.practiceRoom = function () {
         }
     }
 
-    const initialDuration = parseDurationToSeconds(songConfig.duration);
+    // El servidor manda la duración en segundos; sin dato (sesiones antiguas), una provisional hasta cargar el audio
+    const initialDuration = songConfig.duration_seconds || 225;
     const realStemsMap = songConfig.real_stems || {};
     const stemsUrls = songConfig.stems || {};
     const hasAnyRealFile = STEM_KEYS.some((key) => Boolean(realStemsMap[key] && stemsUrls[key]));

@@ -3,12 +3,12 @@
 <label class="relative inline-flex h-8 w-[3.75rem] shrink-0 cursor-pointer select-none items-center" title="Tema oscuro">
     <input type="checkbox" id="theme-toggle" class="peer sr-only" role="switch" aria-label="Tema oscuro"
         onchange="setTheme(this.checked)" />
-    <!-- Pista -->
+    {# Pista #}
     <span class="absolute inset-0 rounded-full bg-ink/10 transition-colors peer-hover:bg-ink/15
         peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent-ink/60"></span>
-    <!-- Perilla -->
+    {# Perilla #}
     <span data-theme-motion class="absolute left-1 top-1 h-6 w-6 rounded-full bg-card shadow-[0_0_0_1px_rgb(0_0_6/0.08),0_1px_3px_rgb(0_0_6/0.25)] transition-transform duration-200 ease-out peer-checked:translate-x-7"></span>
-    <!-- Iconos: el del tema activo queda sobre la perilla, a plena opacidad -->
+    {# Iconos: el del tema activo queda sobre la perilla, a plena opacidad #}
     <img src="/assets/img/icons/light-mode-icon.svg" alt="" class="absolute left-2 top-2 h-4 w-4 dark:invert transition-opacity opacity-90 peer-checked:opacity-50" />
     <img src="/assets/img/icons/night-mode-icon.svg" alt="" class="absolute right-2 top-2 h-4 w-4 dark:invert transition-opacity opacity-50 peer-checked:opacity-90" />
 </label>

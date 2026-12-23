@@ -15,31 +15,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.deps import get_audio_service, get_storage_manager
 from backend.audio_service import AudioService
 from backend.config import PROFILES, ProfileKey, settings
-from backend.main import app
 from backend.repository import MIGRATIONS, SessionRepository
 from backend.schemas import SessionResponse, SessionStatus
 from backend.storage_manager import StorageManager
 
 SONG = b"ID3\x04\x00\x00\x00\x00\x00\x00Pista Libre Profiles Test"
-
-
-@pytest.fixture()
-def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StorageManager:
-    monkeypatch.setattr(settings, "mock_demucs", True)
-    return StorageManager(storage_dir=tmp_path)
-
-
-@pytest.fixture()
-def client(storage: StorageManager) -> TestClient:
-    audio_service = AudioService(storage_manager=storage)
-    app.dependency_overrides[get_storage_manager] = lambda: storage
-    app.dependency_overrides[get_audio_service] = lambda: audio_service
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
 
 
 def _upload(client: TestClient, content: bytes = SONG) -> str:
@@ -334,58 +316,3 @@ def test_selector_says_which_profiles_need_a_download(client: TestClient, monkey
 
     assert page.count("&#34;cached&#34;: true") == 2
     assert page.count("&#34;cached&#34;: false") == 1
-
-
-# --- 7. Separar en otra calidad una canción ya separada -----------------------------------------------
-
-def test_reseparate_creates_a_new_version_and_keeps_the_original(
-    client: TestClient, storage: StorageManager, monkeypatch: pytest.MonkeyPatch, separate_and_wait, tmp_path: Path
-) -> None:
-    source = _separate(client, _upload(client), "fast", separate_and_wait)
-    monkeypatch.setattr("backend.audio_service.separation_queue.submit", lambda *args: None)  # sin worker
-
-    res = client.post(f"/api/sessions/{source['session_id']}/reseparate?profile=max")
-
-    assert res.status_code == 202
-    copy = res.json()
-    assert copy["session_id"] != source["session_id"]
-    assert (copy["profile"], copy["status"], copy["original_filename"]) == ("max", "queued", "tema.mp3")
-    assert (tmp_path / copy["session_id"] / "original.mp3").read_bytes() == SONG  # su propia copia
-    assert storage.repository.get_file_hash(copy["session_id"]) == storage.repository.get_file_hash(source["session_id"])
-    unchanged = client.get(f"/api/sessions/{source['session_id']}").json()
-    assert (unchanged["status"], unchanged["profile"]) == ("ready", "fast")
-
-
-def test_reseparate_into_an_existing_version_opens_it(
-    client: TestClient, storage: StorageManager, separate_and_wait
-) -> None:
-    fast = _separate(client, _upload(client), "fast", separate_and_wait)
-    balanced = _separate(client, _upload(client), "balanced", separate_and_wait)
-
-    res = client.post(f"/api/sessions/{fast['session_id']}/reseparate?profile=balanced")
-
-    assert res.status_code == 200
-    assert res.json()["session_id"] == balanced["session_id"]
-    assert len(storage.list_ready_sessions()) == 2  # la copia se descartó
-    assert len([d for d in storage.storage_dir.iterdir() if d.is_dir()]) == 2
-
-
-def test_reseparate_errors(client: TestClient, storage: StorageManager, monkeypatch: pytest.MonkeyPatch) -> None:
-    session_id = _upload(client)
-    assert client.post("/api/sessions/no-existe/reseparate?profile=max").status_code == 404
-    assert client.post(f"/api/sessions/{session_id}/reseparate").status_code == 422  # el perfil es obligatorio
-
-    monkeypatch.setattr(settings, "min_free_disk_bytes", 2**62)
-    res = client.post(f"/api/sessions/{session_id}/reseparate?profile=max")
-    assert (res.status_code, res.json()["code"]) == (507, "disk_full")
-    assert len([d for d in storage.storage_dir.iterdir() if d.is_dir()]) == 1  # sin sesión a medias
-
-
-def test_practice_room_offers_the_other_profiles(client: TestClient, separate_and_wait) -> None:
-    session = _separate(client, _upload(client), "balanced", separate_and_wait)
-
-    page = client.get(f"/practice?session={session['session_id']}").text
-
-    assert "Separada en calidad Equilibrado" in page
-    assert "Separar en Rápido" in page and "Separar en Máxima" in page
-    assert "Separar en Equilibrado" not in page

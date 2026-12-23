@@ -3,10 +3,10 @@
    Estructura: origen del audio (pestañas) | zona de archivo con 3 estados. Las 4 pistas que se obtienen
    van fuera, debajo de la acción principal (stems_overview.html): dentro de la tarjeta parecían botones. #}
 <div class="w-full space-y-3">
-  <section aria-label="Canción a separar" class="w-full rounded-2xl bg-card shadow-card overflow-hidden">
+  <section aria-label="Canción a separar" class="w-full rounded-2xl card-rim overflow-hidden">
 
-    <!-- Origen del audio: pestañas con el patrón ARIA (flechas para cambiar, una sola en el orden de tabulación).
-         Mientras se procesa no se cambia de origen. Sin yt-dlp, "Desde enlace" se muestra desactivada y dice por qué. -->
+    {# Origen del audio: pestañas con el patrón ARIA (flechas para cambiar, una sola en el orden de tabulación).
+         Mientras se procesa no se cambia de origen. Sin yt-dlp, "Desde enlace" se muestra desactivada y dice por qué. #}
     {% set link_ready = link_download_available() %}
     <div role="tablist" aria-label="Origen del audio" @keydown.arrow-right.prevent="moveSource(1)" @keydown.arrow-left.prevent="moveSource(-1)"
         class="m-3 mb-0 grid grid-cols-2 gap-1 p-1 rounded-xl bg-ink/[0.06]">
@@ -14,7 +14,7 @@
             :aria-selected="(source === 'file').toString()" :tabindex="source === 'file' ? 0 : -1"
             @click="selectSource('file')" :disabled="isProcessing && source !== 'file'"
             class="h-9 flex items-center justify-center gap-2 rounded-lg text-sm transition-colors disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-accent-ink"
-            :class="source === 'file' ? 'bg-card dark:bg-white/[0.12] shadow-card font-semibold text-ink' : 'font-medium text-ink-2 enabled:hover:text-ink enabled:cursor-pointer'">
+            :class="source === 'file' ? 'src-on font-semibold' : 'font-medium text-ink-2 enabled:hover:text-ink enabled:hover:bg-select-hover enabled:cursor-pointer'">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
             </svg>
@@ -24,7 +24,7 @@
             :aria-selected="(source === 'url').toString()" :tabindex="source === 'url' ? 0 : -1"
             {% if link_ready %}@click="selectSource('url')" :disabled="isProcessing && source !== 'url'"{% else %}disabled aria-disabled="true" title="Falta instalar yt-dlp (pip install -r requirements.txt)"{% endif %}
             class="h-9 flex items-center justify-center gap-2 rounded-lg text-sm transition-colors disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-accent-ink"
-            :class="source === 'url' ? 'bg-card dark:bg-white/[0.12] shadow-card font-semibold text-ink' : 'font-medium text-ink-2 enabled:hover:text-ink enabled:cursor-pointer'">
+            :class="source === 'url' ? 'src-on font-semibold' : 'font-medium text-ink-2 enabled:hover:text-ink enabled:hover:bg-select-hover enabled:cursor-pointer'">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
             </svg>
@@ -33,7 +33,7 @@
         </button>
     </div>
 
-    <!-- Zona de archivo -->
+    {# Zona de archivo #}
     <div id="source-panel-file" role="tabpanel" aria-labelledby="source-tab-file" x-show="source === 'file'" class="p-3">
         <div @dragover.prevent="handleDragOver($event)" @dragenter.prevent="handleDragOver($event)"
             @dragleave.prevent="handleDragLeave($event)" @drop.prevent="handleDrop($event)"
@@ -46,10 +46,10 @@
             {# Desde lg, misma altura en los 3 estados (sin saltos) y proporcional a la ventana, con tope #}
             class="w-full px-5 sm:px-8 lg:min-h-[clamp(260px,40vh,520px)] lg:py-8 rounded-xl border-2 border-dashed transition-colors flex flex-col items-center justify-center">
 
-            <input type="file" x-ref="fileInput" @change="handleFileSelect($event)" accept=".mp3,.wav,.flac,.aac,.m4a,.ogg"
+            <input type="file" x-ref="fileInput" @change="handleFileSelect($event)" accept="{{ upload_limits.extensions | join(',') }}"
                 class="hidden" id="audio-file-input">
 
-            <!-- A. Sin archivo -->
+            {# A. Sin archivo #}
             <template x-if="!selectedFile">
                 <div class="flex flex-col items-center text-center">
                     <span class="w-14 h-14 2xl:w-16 2xl:h-16 rounded-full bg-card shadow-card grid place-items-center transition-transform duration-200"
@@ -58,7 +58,7 @@
                     </span>
                     <p class="mt-4 text-xl 2xl:text-2xl font-semibold text-ink">
                         <span x-show="isDragging">Suéltala para cargarla</span>
-                        <!-- En pantallas táctiles no se puede arrastrar un archivo: se invita a elegirlo -->
+                        {# En pantallas táctiles no se puede arrastrar un archivo: se invita a elegirlo #}
                         <span x-show="!isDragging" class="[@media(hover:none)]:hidden">Arrastra aquí tu canción</span>
                         <span x-show="!isDragging" class="hidden [@media(hover:none)]:inline">Elige tu canción</span>
                     </p>
@@ -73,16 +73,16 @@
                 </div>
             </template>
 
-            <!-- B. Archivo elegido, listo para separar -->
+            {# B. Archivo elegido, listo para separar #}
             <template x-if="selectedFile && !isProcessing">
-                <div class="w-full max-w-xl 2xl:max-w-2xl flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-3">
+                <div class="w-full max-w-xl 2xl:max-w-2xl p-3 sm:p-4 rounded-2xl bg-card dark:bg-window flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-4">
                     <span class="w-12 h-12 2xl:w-14 2xl:h-14 shrink-0 rounded-full bg-accent/10 text-accent-ink grid place-items-center" aria-hidden="true">
                         <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
                         </svg>
                     </span>
-                    <div class="flex-1 min-w-0">
-                        <p class="text-[17px] 2xl:text-xl font-semibold text-ink truncate" x-text="selectedFile.name" :title="selectedFile.name"></p>
+                    <div class="flex-1 min-w-[10rem]">
+                        <p class="text-[17px] 2xl:text-xl font-semibold text-ink/80 truncate" x-text="selectedFile.name" :title="selectedFile.name"></p>
                         <p class="text-sm text-ink-2 tabular-nums"
                             x-text="selectedFile.extension + (selectedFile.sizeFormatted ? ', ' + selectedFile.sizeFormatted : '')"></p>
                     </div>
@@ -92,23 +92,23 @@
                             Cambiar
                         </button>
                         <button type="button" @click.stop="removeFile()"
-                            class="h-9 px-3.5 rounded-lg hover:bg-red-400 text-sm font-semibold text-ink-2 hover:text-ink transition-colors cursor-pointer">
+                            class="h-9 px-3.5 rounded-lg border border-danger/70 hover:border-danger-fill hover:bg-danger-fill text-sm font-semibold text-ink-2 hover:text-white transition-colors cursor-pointer">
                             Quitar
                         </button>
                     </div>
                 </div>
             </template>
 
-            <!-- C. Separando -->
+            {# C. Separando #}
             <template x-if="isProcessing">
                 {% include "components/processing_card.html" %}
             </template>
         </div>
     </div>
 
-    <!-- Enlace (paso 12). Misma altura que la zona de archivo: cambiar de pestaña no mueve la página.
+    {# Enlace (paso 12). Misma altura que la zona de archivo: cambiar de pestaña no mueve la página.
          Se puede pegar, escribir o arrastrar el enlace (p. ej. desde la barra de direcciones). La comprobación
-         inmediata (sin red) avisa de lo que seguro no va a funcionar; el servidor tiene la última palabra. -->
+         inmediata (sin red) avisa de lo que seguro no va a funcionar; el servidor tiene la última palabra. #}
     <div id="source-panel-url" role="tabpanel" aria-labelledby="source-tab-url" x-show="source === 'url'" x-cloak class="p-3">
         <div @dragover.prevent="if (!isProcessing) isDragging = true" @dragleave.prevent="handleDragLeave($event)"
             @drop.prevent="dropLink($event)"
@@ -141,7 +141,7 @@
                             </svg>
                         </button>
                     </div>
-                    <!-- Qué se ha reconocido, o por qué no va a funcionar. Altura reservada: no empuja lo de abajo -->
+                    {# Qué se ha reconocido, o por qué no va a funcionar. Altura reservada: no empuja lo de abajo #}
                     <p id="link-hint" class="mt-2 min-h-5 w-full text-left text-[13px] leading-5"
                         :class="link.tone === 'error' ? 'text-rose-700 dark:text-rose-300 font-medium' : 'text-ink-2'"
                         x-text="link.text"></p>
@@ -163,9 +163,9 @@
 
   </section>
 
-  <!-- Aviso de error de validación o de la separación (paso 09): dice qué pasó y ofrece la acción que
+  {# Aviso de error de validación o de la separación (paso 09): dice qué pasó y ofrece la acción que
        lo resuelve: «Reintentar» (misma canción, sin volver a subirla) o «Elegir otro archivo» cuando
-       el mismo archivo volvería a fallar -->
+       el mismo archivo volvería a fallar #}
   <div x-show="errorMessage" x-cloak role="alert"
       class="w-full rounded-xl bg-rose-500/10 ring-1 ring-inset ring-rose-500/25 pl-4 pr-2 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-rose-800 dark:text-rose-200">
       <div class="flex items-center gap-2.5 min-w-[12rem] flex-1 py-0.5">

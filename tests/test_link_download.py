@@ -115,12 +115,6 @@ def site(monkeypatch: pytest.MonkeyPatch) -> FakeSite:
 
 
 @pytest.fixture()
-def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StorageManager:
-    monkeypatch.setattr(settings, "mock_demucs", True)
-    return StorageManager(storage_dir=tmp_path)
-
-
-@pytest.fixture()
 def client(storage: StorageManager, site: FakeSite) -> TestClient:
     service = AudioService(storage_manager=storage)
     app.dependency_overrides[get_storage_manager] = lambda: storage

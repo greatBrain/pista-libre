@@ -5,7 +5,7 @@ Responsabilidad:
 - Traducir los eventos del callback de Demucs a una fracción de avance.
 
 El registro vive en memoria del proceso: no se persiste porque solo describe trabajo en curso
-(al reiniciar, una separación interrumpida pasa a error; ver StorageManager.recover_interrupted_sessions).
+(al reiniciar, una separación interrumpida vuelve a la cola; ver StorageManager.recover_interrupted_sessions).
 """
 import threading
 from dataclasses import dataclass

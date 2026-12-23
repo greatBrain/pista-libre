@@ -30,40 +30,6 @@ logger = logging.getLogger(__name__)
 # Los IDs de sesión son siempre UUID v4 generados por create_session (forma canónica en minúsculas)
 _SESSION_ID_PATTERN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _DB_FILENAME = "pista_libre.db"
-_SQLITE_SIDECAR_SUFFIXES = ("", "-journal", "-wal", "-shm")
-
-
-def _resolve_default_db_path() -> Path:
-    """Ruta de la base de datos de la app, fuera de la carpeta pública /storage.
-
-    Migración única: versiones anteriores guardaban la base dentro de storage_dir,
-    que se sirve como estático (GET /storage/pista_libre.db la descargaba completa).
-    Si existe esa base antigua y aún no la nueva, se mueve a data_dir.
-    """
-    target = settings.db_path
-    legacy = settings.storage_dir / _DB_FILENAME
-    if not legacy.is_file():
-        return target
-    if target.exists():
-        logger.warning(
-            "Existen dos bases de datos: se usa %s y se ignora la antigua %s, "
-            "que sigue siendo pública. Revísala y elimínala manualmente.",
-            target, legacy,
-        )
-        return target
-
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        for suffix in _SQLITE_SIDECAR_SUFFIXES:
-            src = legacy.with_name(legacy.name + suffix)
-            if src.is_file():
-                os.replace(src, target.with_name(target.name + suffix))
-        logger.info("Base de datos movida de %s a %s (fuera de la carpeta pública).", legacy, target)
-        return target
-    except OSError as exc:
-        # No perder los datos: se sigue usando la base antigua y se reintenta en el próximo arranque
-        logger.warning("No se pudo mover la base de datos a %s (%s); se usa %s.", target, exc, legacy)
-        return legacy
 
 
 # ============================================================================
@@ -174,7 +140,7 @@ class StorageManager:
             resolved_db_path = db_path
         elif storage_dir is None:
             # Configuración de la app: la base vive en data_dir, nunca en la carpeta pública
-            resolved_db_path = _resolve_default_db_path()
+            resolved_db_path = settings.db_path
         else:
             # storage_dir personalizado (tests/herramientas): base aislada junto a ese directorio,
             # que la app no sirve como estático
@@ -472,26 +438,6 @@ class StorageManager:
         )
 
         return self.repository.create(session)
-
-    def copy_session(self, session_id: str) -> SessionResponse:
-        """Sesión nueva (PENDING) con una copia del audio original de otra, para separarla con otro perfil.
-
-        Cada sesión es dueña de su carpeta: borrar una versión no puede dejar a la otra sin original.
-        El audio ya se validó al subirlo; su hash (el mismo) se calcula al encolarla, en
-        reuse_existing_session. Si la copia falla, la sesión nueva se borra.
-        """
-        source = self.get_session(session_id)
-        original = self.find_original_audio(session_id)
-        if original is None:
-            raise StorageError(f"La sesión {session_id} no tiene su audio original en disco")
-        self.ensure_free_disk_space()
-        copy = self.create_session(source.original_filename)
-        try:
-            shutil.copyfile(original, self.storage_dir / copy.session_id / original.name)
-        except OSError as exc:
-            self.delete_session(copy.session_id)
-            raise StorageError(f"No se pudo copiar el audio original: {exc}") from exc
-        return copy
 
     def save_upload_file(self, session_id: str, upload_file: UploadFile) -> Path:
         """Escribe el archivo en disco por bloques (streaming) y calcula su SHA-256 al vuelo.

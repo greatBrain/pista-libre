@@ -1,4 +1,4 @@
-"""Límite de tamaño de la subida aplicado MIENTRAS se recibe el cuerpo (mejoras 2.5).
+"""Límite de tamaño de la subida aplicado MIENTRAS se recibe el cuerpo.
 
 Por qué un middleware ASGI y no una comprobación en el endpoint: FastAPI lee el formulario
 multipart completo (await request.form(), a un temporal en disco) antes de resolver dependencias y de
