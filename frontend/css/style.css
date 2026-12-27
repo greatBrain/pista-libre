@@ -100,6 +100,30 @@ html {
     background-color: rgb(var(--c-ink) / 0.45);
 }
 
+/* Cabecera de pista: filo de 4 px en el color pleno y tinte del color de la pista detrás de los controles, a la par
+   de la región de la onda. En oscuro, más alto: el gris de la tarjeta apaga el color. El texto secundario de la
+   cabecera va en tinta al 75 % (track_card.html): así cumple AA en las 4 pistas (peor caso: 5,8:1 en claro y
+   5,3:1 en oscuro, letras M/S sobre su botón incluidas). */
+.track-tint {
+    background: linear-gradient(90deg, rgb(var(--stem)) 4px, rgb(var(--stem) / 0.16) 4px);
+}
+
+.dark .track-tint {
+    background: linear-gradient(90deg, rgb(var(--stem)) 4px, rgb(var(--stem) / 0.2) 4px);
+}
+
+/* Región de la onda en la sala, como un clip de DAW: el color de su pista (--stem, triplete RGB) de fondo y la onda
+   en el color pleno. Claro: tinte sobre la tarjeta. Oscuro: hundida, el color mezclado con el fondo de la ventana
+   (más oscuro que la tarjeta); un tinte translúcido sobre el gris de la tarjeta saldría apagado y la onda se perdería. */
+.wave-region {
+    color: rgb(var(--stem));
+    background: rgb(var(--stem) / 0.15);
+}
+
+.dark .wave-region {
+    background: color-mix(in srgb, rgb(var(--stem)) 24%, rgb(var(--c-window)));
+}
+
 /* Deslizadores al estilo libadwaita: pista fina neutra y tirador claro con sombra.
    El tramo recorrido se pinta con un degradado: cada deslizador fija --range-fill (porcentaje)
    y, opcionalmente, --range-color (triplete RGB; por defecto el acento). Mismo resultado en

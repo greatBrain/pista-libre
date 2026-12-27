@@ -14,6 +14,8 @@
 {# Sin sesión (id 'custom') no hay audio: en lugar de una consola con datos inventados, un estado vacío.
 Con id 'custom' y título, la sesión pedida no existe (ver _empty_song_info en main.py). #}
 {% set has_session = song_info.id != 'custom' %}
+{# Pasaje A-B: en acento con el bucle activo; atenuado si está desactivado (los puntos se conservan) #}
+{% set loop_band = "loopOn ? 'bg-accent/[0.12] border-accent' : 'bg-ink/[0.04] border-ink/30'" %}
 <div class="w-full flex flex-col xl:flex-row min-h-[calc(100vh-3.5rem)]">
 
     {% include "components/demo_sessions.html" %}
@@ -21,15 +23,16 @@ Con id 'custom' y título, la sesión pedida no existe (ver _empty_song_info en 
     <div class="flex-1 min-w-0 flex bg-window">
         {% if has_session %}
         <script id="song-config-data" type="application/json">{{ song_info | tojson }}</script>
-        {# La sala ocupa todo el alto disponible: una fila de cabecera (título, transporte, volumen, descarga) y las
-        pistas
-        se reparten el resto. En móvil la cabecera pasa a dos filas: título y descarga; transporte y volumen. #}
+        {# La sala ocupa todo el alto disponible: una fila de cabecera (título, transporte, bucle, volumen, descarga) y
+        las pistas se reparten el resto. Por debajo de lg, dos filas: título y descarga; transporte, bucle y volumen.
+        En móvil el bucle baja a una tercera fila, bajo el transporte. #}
         <div x-data="practiceRoom()"
             class="flex-1 min-w-0 min-h-[calc(100vh-3.5rem)] px-4 sm:px-6 lg:px-8 2xl:px-10 py-4 lg:py-5 flex flex-col gap-4">
 
             <div
-                class="grid items-center gap-x-4 gap-y-3 grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'title_download'_'transport_volume']
-        lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] lg:[grid-template-areas:'title_transport_volume_download'] lg:gap-x-6">
+                class="grid items-center gap-x-4 gap-y-3 grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'title_download'_'transport_volume'_'loop_loop']
+        sm:grid-cols-[auto_auto_minmax(0,1fr)_auto] sm:[grid-template-areas:'title_title_title_download'_'transport_loop_volume_volume']
+        lg:grid-cols-[minmax(0,1fr)_auto_auto_minmax(min-content,1fr)_auto] lg:[grid-template-areas:'title_transport_loop_volume_download'] lg:gap-x-6">
                 <div class="[grid-area:title] min-w-0 flex items-center gap-3">
                     <h1 class="min-w-0 text-2xl lg:text-[1.75rem] font-bold tracking-[-0.02em] text-ink truncate"
                         title="{{ song_info.title }}">{{ song_info.title }}</h1>
@@ -72,8 +75,11 @@ Con id 'custom' y título, la sesión pedida no existe (ver _empty_song_info en 
                                         :class="tick.t === 0 ? '' : '-translate-x-1/2'"></span>
                                 </div>
                             </template>
-                            {# En móvil el cabezal no cruza los carriles (cada pista lleva su cabecera encima): marca
-                            propia #}
+                            {# En móvil ni el bucle ni el cabezal cruzan los carriles (cada pista lleva su cabecera
+                            encima): marcas propias en la regla #}
+                            <span x-show="loopSpan" x-cloak class="md:hidden absolute inset-y-0 border-x pointer-events-none"
+                                :class="{{ loop_band }}" aria-hidden="true"
+                                :style="loopSpan && `left: ${loopSpan.from}%; width: ${loopSpan.to - loopSpan.from}%`"></span>
                             <span
                                 class="md:hidden absolute inset-y-1 w-0.5 -ml-px rounded-full bg-ink pointer-events-none"
                                 :style="`left: ${playbackProgress}%`" aria-hidden="true"></span>
@@ -84,6 +90,9 @@ Con id 'custom' y título, la sesión pedida no existe (ver _empty_song_info en 
                 {% for stem in stems %}
                 {{ render_track(stem) }}
                 {% endfor %}
+
+                <div class="hidden md:block absolute inset-y-0 border-x pointer-events-none" :class="{{ loop_band }}"
+                    :style="loopBandStyle" aria-hidden="true"></div>
 
                 <div class="hidden md:block absolute inset-y-0 w-0.5 -ml-px bg-ink z-10 pointer-events-none"
                     :style="playheadStyle" aria-hidden="true">

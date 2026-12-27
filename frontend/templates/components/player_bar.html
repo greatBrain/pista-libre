@@ -1,5 +1,5 @@
-{# Controles de reproducción de la sala, como dos piezas de la cuadrícula de la cabecera (practice.html):
-   [transport] reproducir/pausar, volver al inicio y tiempo; [volume] volumen general.
+{# Controles de reproducción de la sala, como tres piezas de la cuadrícula de la cabecera (practice.html):
+   [transport] reproducir/pausar, volver al inicio y tiempo; [loop] bucle A-B; [volume] volumen general.
    La posición no tiene deslizador propio: se elige en la regla de tiempo y en los carriles de las pistas. #}
 
 <div class="[grid-area:transport] flex items-center gap-2 sm:gap-3">
@@ -34,6 +34,24 @@
         <span class="font-semibold text-ink" x-text="currentTimeDisplay">0:00</span>
         <span class="text-ink-2"> / <span x-text="totalTimeDisplay">{{ song_info.duration }}</span></span>
     </p>
+</div>
+
+{# Bucle A-B: A y B marcan la posición actual; marcar B activa el bucle y vuelve a A. El tercer botón lo activa o
+   desactiva sin perder los puntos. El pasaje se ve como una franja sobre la regla y los carriles (practice.html). #}
+{% set loop_btn = 'w-9 h-9 rounded-full grid place-items-center text-sm font-bold transition-colors enabled:cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed' %}
+<div class="[grid-area:loop] justify-self-start flex items-center gap-0.5 p-0.5 rounded-full bg-ink/[0.06]" role="group" aria-label="Bucle A-B">
+    <button type="button" @click="markLoopPoint('A')" aria-label="Marcar el inicio del bucle (A)" title="Marcar el inicio del bucle aquí"
+        class="{{ loop_btn }} hover:bg-ink/10" :class="loopA !== null ? 'text-accent-ink' : 'text-ink-2'">A</button>
+    <button type="button" @click="markLoopPoint('B')" :disabled="loopA === null" aria-label="Marcar el final del bucle (B)"
+        title="Marcar el final del bucle aquí" class="{{ loop_btn }} enabled:hover:bg-ink/10"
+        :class="loopB !== null ? 'text-accent-ink' : 'text-ink-2'">B</button>
+    <button type="button" @click="toggleLoop()" :disabled="loopB === null" :aria-pressed="loopOn.toString()"
+        aria-label="Repetir el pasaje entre A y B" title="Repetir el pasaje entre A y B" class="{{ loop_btn }}"
+        :class="loopOn ? 'bg-accent text-white enabled:hover:bg-accent-hover' : 'text-ink-2 enabled:hover:bg-ink/10'">
+        <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 2l4 4-4 4M3 11V10a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 01-4 4H3" />
+        </svg>
+    </button>
 </div>
 
 {# Volumen general #}

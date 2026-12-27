@@ -3,12 +3,17 @@
    Usa el estado de practiceRoom() en app.js: tracks[key], isTrackDimmed, toggleMute/Solo, playbackProgress. #}
 {% macro render_track(stem) %}
 {% set key = stem.key %}
-<div class="relative flex-1 min-h-[84px] flex flex-col md:flex-row" role="group" aria-label="Pista {{ stem.name }}">
+<div class="relative isolate flex-1 min-h-[84px] flex flex-col md:flex-row" role="group" aria-label="Pista {{ stem.name }}"
+    style="--stem: var(--c-stem-{{ stem.color }})">
+
+    {# Filo y tinte de la pista (track-tint, style.css), detrás del contenido (isolate + -z-10). Sobre el tinte, el texto
+       secundario va en tinta al 75 % y no en ink-2, que no llega a AA. En escritorio, solo la
+       columna de la cabecera; en móvil, toda la fila: cabecera y carril van apilados y son una misma pieza #}
+    <span class="track-tint absolute inset-y-0 left-0 right-0 md:right-auto md:w-64 2xl:w-72 -z-10 transition-opacity"
+        :class="isTrackDimmed('{{ key }}') ? 'opacity-30' : ''" aria-hidden="true"></span>
 
     {# Cabecera de la pista #}
     <div class="relative md:w-64 2xl:w-72 shrink-0 flex items-center gap-3 pl-5 pr-4 py-3 md:border-r border-ink/[0.08]">
-        <span class="absolute left-0 inset-y-0 w-1 bg-stem-{{ stem.color }} transition-opacity"
-            :class="isTrackDimmed('{{ key }}') ? 'opacity-30' : ''" aria-hidden="true"></span>
         <span class="w-11 h-11 shrink-0 rounded-full bg-stem-{{ stem.color }} grid place-items-center p-2.5 transition-opacity"
             :class="isTrackDimmed('{{ key }}') ? 'opacity-40' : ''" aria-hidden="true">
             <img src="{{ stem.icon }}" alt="" class="w-full h-full object-contain invert">
@@ -20,11 +25,11 @@
                     <button type="button" @click="toggleMute('{{ key }}')"
                         :aria-pressed="tracks.{{ key }}.muted.toString()" aria-label="Silenciar {{ stem.name }}" title="Silenciar"
                         class="w-8 h-8 rounded-full text-xs font-bold transition-colors cursor-pointer"
-                        :class="tracks.{{ key }}.muted ? 'bg-ink text-window' : 'bg-ink/[0.08] text-ink-2 dark:text-ink/75 hover:bg-ink/15 hover:text-ink'">M</button>
+                        :class="tracks.{{ key }}.muted ? 'bg-ink text-window' : 'bg-ink/[0.08] text-ink/75 hover:bg-ink/15 hover:text-ink'">M</button>
                     <button type="button" @click="toggleSolo('{{ key }}')"
                         :aria-pressed="tracks.{{ key }}.solo.toString()" aria-label="Solo de {{ stem.name }}" title="Solo"
                         class="w-8 h-8 rounded-full text-xs font-bold transition-colors cursor-pointer"
-                        :class="tracks.{{ key }}.solo ? 'bg-accent text-white' : 'bg-ink/[0.08] text-ink-2 dark:text-ink/75 hover:bg-ink/15 hover:text-ink'">S</button>
+                        :class="tracks.{{ key }}.solo ? 'bg-accent text-white' : 'bg-ink/[0.08] text-ink/75 hover:bg-ink/15 hover:text-ink'">S</button>
                 </div>
             </div>
             <div class="mt-2 flex items-center gap-2.5">
@@ -32,22 +37,22 @@
                     @input="updateTrackVolume('{{ key }}')" :disabled="tracks.{{ key }}.muted"
                     aria-label="Volumen de {{ stem.name }}" class="flex-1 min-w-0 cursor-pointer"
                     :style="`--range-color: var(--c-stem-{{ stem.color }}); --range-fill: ${tracks.{{ key }}.volume}%`">
-                <span class="w-10 shrink-0 text-right text-xs font-medium text-ink-2 tabular-nums"
+                <span class="w-10 shrink-0 text-right text-xs font-medium text-ink/75 tabular-nums"
                     x-text="tracks.{{ key }}.muted ? 'Mudo' : tracks.{{ key }}.volume + ' %'"></span>
             </div>
         </div>
     </div>
 
-    {# Carril con la forma de onda #}
-    <div class="flex-1 min-w-0 h-16 md:h-auto px-3 py-3 transition-opacity" :class="isTrackDimmed('{{ key }}') ? 'opacity-40' : ''">
+    {# Carril con la forma de onda. min-h-16: en móvil va bajo la cabecera y, sin mínimo, la fila lo dejaba sin alto #}
+    <div class="flex-1 min-w-0 min-h-16 px-3 py-3 transition-opacity" :class="isTrackDimmed('{{ key }}') ? 'opacity-40' : ''">
         {# data-waveform: app.js mide este cuadro para colocar el cabezal y dibuja en sus dos lienzos los picos
            reales de la pista (GET /api/sessions/{id}/waveform): uno atenuado entero y otro recortado hasta la
            posición actual, así que avanzar la reproducción no redibuja nada. El clic salta a esa posición. #}
         <div data-waveform data-stem="{{ key }}" @click="seekFromWaveform($event)" title="Clic para saltar a esta posición"
-            class="relative w-full h-full cursor-pointer text-stem-{{ stem.color }}">
+            class="wave-region relative w-full h-full rounded-lg overflow-hidden cursor-pointer">
             <span x-show="!wavesReady" class="absolute inset-x-0 top-1/2 h-px -mt-px bg-current opacity-30" aria-hidden="true"></span>
             <div class="absolute inset-0 transition-opacity duration-500" :class="wavesReady ? 'opacity-100' : 'opacity-0'" aria-hidden="true">
-                <canvas class="absolute inset-0 w-full h-full opacity-40 dark:opacity-30"></canvas>
+                <canvas class="absolute inset-0 w-full h-full opacity-40"></canvas>
                 <canvas class="absolute inset-0 w-full h-full" :style="`clip-path: inset(0 ${100 - playbackProgress}% 0 0)`"></canvas>
             </div>
         </div>

@@ -398,10 +398,25 @@ def test_practice_tracks_follow_the_single_stem_source(client: TestClient, separ
     for name in ("Voz", "Batería", "Bajo", "Otros"):
         assert f'aria-label="Silenciar {name}"' in html and f'aria-label="Solo de {name}"' in html
         assert f'aria-label="Volumen de {name}"' in html
-    assert html.count(":aria-pressed=") == 8
+    assert html.count(':aria-pressed="tracks.') == 8  # M y S de cada pista
     assert re.findall(r'data-waveform data-stem="(\w+)"', html) == ["vocals", "drums", "bass", "other"]
     for old in ("Voces", "Guitarras,teclados", "MUTE"):
         assert old not in html
+
+
+def test_practice_room_offers_an_ab_loop(client: TestClient, separate_and_wait) -> None:
+    """Bucle A-B (paso 13): A y B marcan la posición, un interruptor accesible y una franja sobre las pistas."""
+    up = client.post("/api/sessions/upload", files={"file": ("tema.mp3", VALID_MP3_BYTES, "audio/mpeg")})
+    _, separated = separate_and_wait(client, up.json()["session_id"])
+    html = client.get(f"/practice?session={separated['session_id']}").text
+
+    group = re.search(r'role="group" aria-label="Bucle A-B">(.*?)</div>', html, re.S)
+    assert group is not None
+    controls = group.group(1)
+    assert "markLoopPoint('A')" in controls and "markLoopPoint('B')" in controls
+    assert ':disabled="loopA === null"' in controls  # B solo después de A
+    assert '@click="toggleLoop()"' in controls and ':aria-pressed="loopOn.toString()"' in controls
+    assert ':style="loopBandStyle"' in html  # franja sobre la regla y los carriles
 
 
 def test_practice_position_is_a_keyboard_ruler_not_a_second_scrubber(client: TestClient, separate_and_wait) -> None:

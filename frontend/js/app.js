@@ -132,6 +132,10 @@ const RULER_STEPS = [5, 10, 15, 30, 60, 120, 300, 600];
 const RULER_MIN_GAP = 72;
 // Teclas de la regla de tiempo: segundos que avanza (o retrocede) cada una
 const RULER_KEY_SECONDS = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5, PageUp: 30, PageDown: -30 };
+// Bucle A-B: duración mínima del pasaje y margen (s) antes de B en el que se programa el salto exacto. El
+// temporizador de la sala solo mira cada 100 ms; un salto decidido ahí llegaría hasta 100 ms tarde
+const LOOP_MIN_SECONDS = 1;
+const LOOP_LOOKAHEAD_SECONDS = 0.25;
 
 window.practiceRoom = function () {
     let songConfig = {};
@@ -152,6 +156,9 @@ window.practiceRoom = function () {
     // Fuera del estado de Alpine a propósito: son miles de números que no necesitan reactividad
     let wavePeaks = null;
     let wavePeakMax = 1;
+    // Bucle A-B, también fuera del estado: última posición vista (para saber si se acaba de cruzar B) y salto programado
+    let loopLastPos = 0;
+    let loopTimer = null;
 
     return {
         isPlaying: false,
@@ -167,6 +174,11 @@ window.practiceRoom = function () {
         playbackProgress: 0,
         masterVolume: 85,
         wavesReady: false,
+        // Bucle A-B en segundos (null: sin marcar). Las 4 pistas duran lo mismo y empiezan a la vez, así que
+        // basta con llevarlas juntas a A al llegar a B
+        loopA: null,
+        loopB: null,
+        loopOn: false,
         waveformBox: null, // { left, width } del waveform en px, relativo a x-ref="tracksArea"
         tracks: {
             vocals: { muted: false, solo: false, volume: 80 },
@@ -345,7 +357,8 @@ window.practiceRoom = function () {
                         }
                     },
                     onend: () => {
-                        if (key === this.masterKey) {
+                        // Con B al final de la canción, el salto llega aquí: las pistas ya se han detenido
+                        if (key === this.masterKey && !this.followLoop(this.totalDurationSeconds)) {
                             this.isPlaying = false;
                             this.stopTimer();
                             this.currentTimeSeconds = this.totalDurationSeconds;
@@ -455,6 +468,9 @@ window.practiceRoom = function () {
             const clampedProgress = Math.max(0, Math.min(100, parseFloat(progressVal) || 0));
             this.playbackProgress = clampedProgress;
             this.currentTimeSeconds = (clampedProgress / 100) * this.totalDurationSeconds;
+            clearTimeout(loopTimer);
+            loopTimer = null;
+            loopLastPos = this.currentTimeSeconds;
 
             if (this.hasRealAudio) {
                 STEM_KEYS.forEach((key) => {
@@ -485,6 +501,7 @@ window.practiceRoom = function () {
 
                     const pos = master.seek();
                     if (typeof pos === "number") {
+                        if (this.followLoop(pos)) return;
                         this.currentTimeSeconds = pos;
                         this.playbackProgress = this.totalDurationSeconds > 0
                             ? Math.min(100, (pos / this.totalDurationSeconds) * 100)
@@ -505,6 +522,7 @@ window.practiceRoom = function () {
             } else {
                 this.timer = setInterval(() => {
                     if (this.currentTimeSeconds < this.totalDurationSeconds) {
+                        if (this.followLoop(this.currentTimeSeconds + 1)) return;
                         this.currentTimeSeconds += 1;
                         this.playbackProgress = Math.min(
                             100,
@@ -519,6 +537,8 @@ window.practiceRoom = function () {
         },
 
         stopTimer() {
+            clearTimeout(loopTimer);
+            loopTimer = null;
             if (this.timer) {
                 clearInterval(this.timer);
                 this.timer = null;
@@ -537,6 +557,77 @@ window.practiceRoom = function () {
                     this.howls[key].unload();
                 }
             });
+        },
+
+        /**
+         * Marca A o B en la posición exacta (Howler la calcula con el reloj de audio; currentTimeSeconds va cada
+         * 100 ms). Si B queda antes que A, se intercambian; el pasaje mide al menos LOOP_MIN_SECONDS. Marcar B
+         * activa el bucle y vuelve a A, como el A-B de un reproductor.
+         */
+        markLoopPoint(point) {
+            if (point === "B" && this.loopA === null) return;
+            const duration = this.totalDurationSeconds;
+            const master = this.isPlaying && this.howls[this.masterKey];
+            const t = Math.min(duration, master ? master.seek() : this.currentTimeSeconds);
+            let [a, b] = point === "A" ? [t, this.loopB] : [this.loopA, t];
+            if (b !== null) {
+                if (b < a) [a, b] = [b, a];
+                b = Math.min(duration, Math.max(b, a + LOOP_MIN_SECONDS));
+                a = Math.min(a, b - LOOP_MIN_SECONDS);
+            }
+            this.loopA = a;
+            this.loopB = b;
+            if (point === "B") {
+                this.loopOn = true;
+                this.jumpToLoopStart();
+            }
+        },
+
+        toggleLoop() {
+            if (this.loopB !== null) this.loopOn = !this.loopOn;
+        },
+
+        /**
+         * Cada vuelta del temporizador: salta a A si se acaba de cruzar B (devuelve true). Solo al cruzarlo desde
+         * antes: buscar más allá de B deja seguir hasta el final, como en un DAW. A menos de LOOP_LOOKAHEAD_SECONDS
+         * de B, programa el salto para el instante exacto.
+         */
+        followLoop(pos) {
+            const b = this.loopOn ? this.loopB : Infinity;
+            if (loopLastPos < b && pos >= b) {
+                this.jumpToLoopStart();
+                return true;
+            }
+            loopLastPos = pos;
+            const remaining = b - pos;
+            if (!loopTimer && remaining > 0 && remaining <= LOOP_LOOKAHEAD_SECONDS) {
+                loopTimer = setTimeout(() => {
+                    loopTimer = null;
+                    if (this.loopOn) this.jumpToLoopStart();
+                }, remaining * 1000);
+            }
+            return false;
+        },
+
+        // Las 4 pistas a A en la misma tarea; si ya se habían detenido (final de la canción), se reanudan
+        jumpToLoopStart() {
+            this.seekTo((this.loopA / this.totalDurationSeconds) * 100);
+            if (this.isPlaying) Object.values(this.howls).forEach((howl) => howl.playing() || howl.play());
+        },
+
+        // Pasaje en % de la canción ({ from, to }); solo con A marcado es una línea (from = to)
+        get loopSpan() {
+            if (this.loopA === null) return null;
+            const pct = (t) => Math.min(100, (t / this.totalDurationSeconds) * 100);
+            return { from: pct(this.loopA), to: pct(this.loopB ?? this.loopA) };
+        },
+
+        // Franja sobre la regla y los carriles, alineada con la onda (como el cabezal). divide-y le pondría borde arriba
+        get loopBandStyle() {
+            const span = this.loopSpan;
+            if (!span || !this.waveformBox) return "display: none";
+            const { left, width } = this.waveformBox;
+            return `left: ${left + (span.from / 100) * width}px; width: ${((span.to - span.from) / 100) * width}px; border-top-width: 0`;
         },
 
         get currentTimeDisplay() {

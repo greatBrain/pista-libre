@@ -70,3 +70,7 @@ Desktop.ini
 # Planes de mejora locales (documentos de trabajo, no se versionan)
 # ============================================================================
 improve-plans/
+
+# Capturas de referencia que se dejan en la raíz para revisar la interfaz (las imágenes de la app van en frontend/assets)
+/*.png
+/*.jpg
