@@ -41,7 +41,35 @@ from backend.storage_manager import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/sessions", tags=["Sesiones de Ensayo"])
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def require_same_origin(request: Request) -> None:
+    """Solo la propia página puede cambiar datos: subir, descargar un enlace, separar, cancelar, borrar.
+    El navegador envía Origin en toda petición que no sea GET hecha desde otra web; si no coincide con
+    este servidor, es otra página abierta en el navegador intentando usar la app del usuario (CSRF: un
+    formulario puede enviar una subida a otro sitio sin que lo frene CORS). Sin Origin (curl, scripts
+    locales), se acepta. Las lecturas (GET) no cambian nada y no se comprueban."""
+    if request.method in SAFE_METHODS:
+        return
+    origin = request.headers.get("origin")
+    if origin is None:
+        return
+    try:
+        origin_host = urlsplit(origin).netloc.lower()
+    except ValueError:
+        origin_host = ""
+    if origin_host != (request.headers.get("host") or "").lower():
+        logger.warning("Petición %s rechazada desde otro origen: %s", request.method, origin[:100])
+        raise ApiError(status.HTTP_403_FORBIDDEN, "forbidden_origin", "Solo se puede pedir desde la propia app.")
+
+
+router = APIRouter(
+    prefix="/sessions",
+    tags=["Sesiones de Ensayo"],
+    dependencies=[Depends(require_same_origin)],
+    responses={403: {"description": "Pedido desde otra web"}},
+)
 
 
 @router.post(
@@ -82,22 +110,6 @@ class LinkRequest(BaseModel):
     profile: Optional[ProfileKey] = Field(None, description="Perfil de calidad; sin indicar, el de por defecto")
 
 
-def _require_same_origin(request: Request) -> None:
-    """Solo la propia página puede pedir una descarga. El navegador envía Origin en todo POST entre
-    sitios; si no coincide con este servidor, es otra web intentando usar la app del usuario (la
-    configuración CORS actual lo permitiría). Sin Origin (curl, scripts locales), se acepta."""
-    origin = request.headers.get("origin")
-    if origin is None:
-        return
-    try:
-        origin_host = urlsplit(origin).netloc.lower()
-    except ValueError:
-        origin_host = ""
-    if origin_host != (request.headers.get("host") or "").lower():
-        logger.warning("Petición de descarga rechazada desde otro origen: %s", origin[:100])
-        raise ApiError(status.HTTP_403_FORBIDDEN, "forbidden_origin", "Solo se puede pedir desde la propia app.")
-
-
 @router.post(
     "/from-url",
     response_model=SessionResponse,
@@ -105,7 +117,6 @@ def _require_same_origin(request: Request) -> None:
     summary="Descargar el audio de un enlace (YouTube, SoundCloud, archivo...) y separarlo",
     responses={
         400: {"description": "Enlace no válido o no descargable (DRM)"},
-        403: {"description": "Pedido desde otra web"},
         429: {"description": "Demasiadas descargas en curso"},
         503: {"description": "yt-dlp no está instalado"},
         507: {"description": "El servidor no tiene espacio libre en disco"},
@@ -113,7 +124,6 @@ def _require_same_origin(request: Request) -> None:
 )
 def create_session_from_url(
     body: LinkRequest,
-    request: Request,
     link_service: LinkImportService = Depends(get_link_import_service),
 ) -> SessionResponse:
     """Valida el enlace (sin red) y deja la sesión en la cola de descargas: responde al instante (202).
@@ -122,7 +132,6 @@ def create_session_from_url(
     queued → processing → ready) y el progreso. Los motivos de un enlace que no se puede descargar
     (privado, en directo, demasiado largo...) llegan en la sesión, con su código.
     """
-    _require_same_origin(request)
     try:
         return link_service.start(body.url, body.profile)
     except LinkRejected as rejected:

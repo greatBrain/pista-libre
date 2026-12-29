@@ -2,13 +2,14 @@
 
 Responsabilidad:
 - Inicializar la aplicación FastAPI.
-- Configurar middleware de CORS para desarrollo local.
+- Aceptar solo las cabeceras Host configuradas (sin CORS: la página y la API comparten origen).
 - Servir las vistas modulares del frontend como plantillas Jinja2.
 - Servir recursos estáticos (CSS, JS) y almacenamiento local de audio.
 - Exponer el endpoint de salud del sistema (/health).
 - Al arrancar (lifespan): precargar el modelo de Demucs y reencolar las separaciones y descargas
   interrumpidas; al apagar, detener ambas colas.
 """
+import copy
 import io
 import logging
 import shutil
@@ -17,7 +18,7 @@ import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, Response, Depends
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -89,7 +90,9 @@ app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     description="Backend minimalista para práctica musical y separación de pistas.",
-    docs_url="/docs",
+    # La documentación interactiva describe toda la API: solo en desarrollo
+    docs_url="/docs" if settings.is_development else None,
+    openapi_url="/openapi.json" if settings.is_development else None,
     redoc_url=None,
     lifespan=lifespan,
 )
@@ -99,14 +102,10 @@ app.include_router(sessions_router, prefix="/api")
 # Errores de la API con código estable: {"detail": mensaje, "code": código} (paso 09)
 app.add_exception_handler(ApiError, api_error_handler)
 
-# 2. Configuración de CORS para desarrollo local
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# 2. Sin CORS: la página y la API comparten origen, y ninguna otra web debe poder leer la API. Las
+# escrituras desde otra web las frena require_same_origin (sessions.py); las cabeceras Host ajenas
+# (DNS rebinding), este middleware. Un 400 "Invalid host header" pide añadir el nombre a PISTA_ALLOWED_HOSTS.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
 
 # 2b. Límite de tamaño de la subida aplicado mientras llega el cuerpo, no después (ver upload_limit.py)
 app.add_middleware(
@@ -349,6 +348,35 @@ def download_stem(
     )
 
 
+def log_config() -> dict:
+    """El logging de uvicorn más los registros de la app (tiempos de Demucs, descargas, errores): sin
+    esto solo se verían los avisos. uvicorn lo aplica también en el proceso hijo de la recarga."""
+    from uvicorn.config import LOGGING_CONFIG
+
+    config = copy.deepcopy(LOGGING_CONFIG)
+    config["loggers"]["backend"] = {"handlers": ["default"], "level": "INFO", "propagate": False}
+    return config
+
+
 if __name__ == "__main__":
+    import os
+    import sys
+
     import uvicorn
-    uvicorn.run("backend.main:app", host="0.0.0.0", port=8000, reload=True)
+
+    # Registros en UTF-8 también cuando la salida va a un archivo o a otro programa (servicio, servidor):
+    # en Windows se escribirían en la codificación local y los acentos llegarían rotos ("Petici�n").
+    # La variable es para el proceso hijo de la recarga, que arranca de cero.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
+    os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+    # Un solo proceso: las colas de separación y descarga, el progreso y el modelo cargado viven en
+    # memoria. Varios workers repartirían las sesiones entre procesos que no se ven entre sí.
+    uvicorn.run(
+        "backend.main:app",
+        host=settings.host,
+        port=settings.port,
+        reload=settings.is_development,
+        workers=1,
+        log_config=log_config(),
+    )

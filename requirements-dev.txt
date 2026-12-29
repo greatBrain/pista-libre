@@ -1,0 +1,9 @@
+# Desarrollo: la app más las pruebas y la compilación del CSS
+-r requirements.txt
+
+# Pruebas automatizadas
+pytest>=8.3.0
+httpx>=0.27.0
+
+# CLI standalone de Tailwind para scripts/build_css.py (sin Node)
+pytailwindcss==0.4.2

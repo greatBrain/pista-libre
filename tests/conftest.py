@@ -1,4 +1,10 @@
 """Utilidades compartidas por la suite de pruebas."""
+import os
+
+# Antes de importar la app: el cliente de pruebas llama al servidor "testserver", que TrustedHostMiddleware
+# solo acepta si está en la lista
+os.environ["PISTA_ALLOWED_HOSTS"] = "localhost,127.0.0.1,testserver"
+
 import time
 from pathlib import Path
 from typing import Callable, Iterator

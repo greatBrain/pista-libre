@@ -26,10 +26,34 @@ The separation runs on your own computer.
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1        # Linux/macOS: source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt  # the app plus tests and the CSS build tool
 
 python -m backend.main               # then open http://localhost:8000
 ```
+
+The app works offline: Tailwind's CSS is precompiled and Alpine.js, Howler.js and the Inter font are
+served from `frontend/assets/vendor`. Only link downloads and the first use of each model need internet.
+
+### Development and production
+
+Same code, two environments, chosen with `PISTA_ENV`:
+
+| | `development` (default) | `production` |
+|---|---|---|
+| Reload on code changes | yes | no |
+| API docs at `/docs` | yes | no |
+| Install with | `requirements-dev.txt` | `requirements.lock` (exact tested versions) |
+
+Both listen only on `127.0.0.1`, accept only the hosts in `PISTA_ALLOWED_HOSTS`, refuse changes requested
+from other websites, and log the app's own messages. Run production with:
+
+```powershell
+pip install -r requirements.lock
+$env:PISTA_ENV = "production"; python -m backend.main
+```
+
+Keep a single process: separation queues, progress and the loaded model live in memory, so do not run
+several uvicorn workers.
 
 The first separation with each profile downloads its model from Hugging Face (*Maximum* is about 336 MB).
 
@@ -47,6 +71,10 @@ Optional, in a `.env` file (see `.env.example`):
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `PISTA_ENV` | `development` | `development` or `production` (see above) |
+| `PISTA_HOST` / `PISTA_PORT` | `127.0.0.1` / `8000` | Where the server listens. `0.0.0.0` opens it to your local network |
+| `PISTA_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Host names the app answers to. Add your LAN IP or domain when opening it up |
+| `PISTA_DATA_DIR` | `backend/` | Folder for projects (`storage/`) and the database (`data/`) |
 | `DEMUCS_PROFILE` | `fast` | Default profile: `fast`, `balanced` or `max` |
 | `DEMUCS_DEVICE` | `auto` | `auto` uses an NVIDIA GPU if PyTorch sees one; `cpu` or `cuda` force it |
 | `DEMUCS_TORCH_THREADS` | automatic | PyTorch threads (chosen from the physical CPU cores) |
@@ -68,5 +96,9 @@ right to download.
 
 ```powershell
 python -m pytest -q                          # test suite
+python scripts/build_css.py                  # rebuild frontend/css/tailwind.css (--watch while editing)
 python scripts/bench.py path/to/song.mp3     # speed of each model on this machine
 ```
+
+After adding or changing Tailwind classes in the templates or in `app.js`, rebuild the CSS; a test fails
+if the committed CSS is out of date. The first build downloads Tailwind's standalone CLI (no Node needed).

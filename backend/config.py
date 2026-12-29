@@ -70,18 +70,52 @@ def _default_profile(value: Optional[str]) -> ProfileKey:
 
 _torch_threads, _torch_threads_reason = resolve_torch_threads(os.getenv("DEMUCS_TORCH_THREADS"), *detect_cores())
 
+ENVIRONMENTS = ("development", "production")
+
+
+def parse_environment(value: Optional[str]) -> str:
+    """PISTA_ENV. Un valor desconocido detiene el arranque: un error de tecleo en producción no debe
+    convertirse en silencio en un servidor de desarrollo (con recarga y /docs)."""
+    env = (value or "development").strip().lower()
+    if env not in ENVIRONMENTS:
+        raise ValueError(f"PISTA_ENV={value!r} no es válido: usa development o production.")
+    return env
+
+
+def parse_hosts(value: Optional[str]) -> list[str]:
+    """PISTA_ALLOWED_HOSTS: nombres separados por comas con los que se puede llegar al servidor."""
+    return [host.strip().lower() for host in (value or "localhost,127.0.0.1").split(",") if host.strip()]
+
 
 class Settings(BaseModel):
     app_name: str = "Pista Libre"
     app_version: str = "0.1.0"
+
+    # Desarrollo y producción ejecutan el mismo código; el entorno solo decide la recarga al editar y la
+    # documentación interactiva de la API (/docs). Seguridad de red y datos son iguales en ambos.
+    environment: str = parse_environment(os.getenv("PISTA_ENV"))
+    # Solo este equipo por defecto. Para abrirla en la red local (p. ej. desde el móvil): PISTA_HOST=0.0.0.0
+    # y, en PISTA_ALLOWED_HOSTS, la IP o el nombre con que se la llame.
+    host: str = os.getenv("PISTA_HOST", "127.0.0.1")
+    port: int = int(os.getenv("PISTA_PORT", "8000"))
+    # Cabecera Host aceptada. Frena el "DNS rebinding": una web que hace que su dominio apunte a
+    # 127.0.0.1 para hablar con la app local como si fuera ella misma.
+    allowed_hosts: list[str] = parse_hosts(os.getenv("PISTA_ALLOWED_HOSTS"))
+
+    @property
+    def is_development(self) -> bool:
+        return self.environment == "development"
 
     # Rutas absolutas del proyecto (resueltas respecto a este archivo)
     backend_dir: Path = Path(__file__).resolve().parent
     root_dir: Path = backend_dir.parent
     frontend_dir: Path = root_dir / "frontend"
     templates_dir: Path = frontend_dir / "templates"
-    storage_dir: Path = backend_dir / "storage"  # PÚBLICA: se sirve en /storage (solo audio)
-    data_dir: Path = backend_dir / "data"  # PRIVADA: nunca se monta como estático
+    # Datos del usuario (proyectos y base). Por defecto junto al código, como siempre; una app instalada
+    # o un servidor los llevan a una carpeta escribible y persistente con PISTA_DATA_DIR.
+    data_root: Path = Path(os.getenv("PISTA_DATA_DIR") or backend_dir).expanduser().resolve()
+    storage_dir: Path = data_root / "storage"  # PÚBLICA: se sirve en /storage (solo audio)
+    data_dir: Path = data_root / "data"  # PRIVADA: nunca se monta como estático
     db_path: Path = data_dir / "pista_libre.db"
     
     # Restricciones de archivos de audio
