@@ -39,12 +39,10 @@ env/
 *.sqlite3
 
 # ============================================================================
-# Almacenamiento de audio, sesiones de usuario y pesos de modelos IA
+# Ubicación antigua de los datos (hoy viven en la carpeta de la cuenta; ver README). Siguen ignoradas
+# hasta que se trasladan con scripts/move_data.py, para que el audio nunca acabe en un commit
 # ============================================================================
-backend/storage/*
-!backend/storage/.gitkeep
-
-# Base de datos SQLite local (carpeta privada, fuera de /storage)
+backend/storage/
 backend/data/
 
 # Pesos de modelos PyTorch / Demucs si se descargaran en el directorio

@@ -3,12 +3,14 @@ Gestiona rutas del sistema de archivos y parámetros del servidor de forma decla
 """
 import logging
 import os
+import sys
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Optional
 
 from dotenv import load_dotenv
+from platformdirs import user_data_path
 from pydantic import BaseModel
 
 from backend.cpu_threads import detect_cores, resolve_torch_threads
@@ -87,6 +89,11 @@ def parse_hosts(value: Optional[str]) -> list[str]:
     return [host.strip().lower() for host in (value or "localhost,127.0.0.1").split(",") if host.strip()]
 
 
+def default_data_root() -> Path:
+    """Carpeta de datos de la cuenta (local, no itinerante: los proyectos pesan unos 6 MB por minuto)."""
+    return user_data_path("pista-libre" if sys.platform.startswith("linux") else "Pista Libre", appauthor=False)
+
+
 class Settings(BaseModel):
     app_name: str = "Pista Libre"
     app_version: str = "0.1.0"
@@ -111,9 +118,10 @@ class Settings(BaseModel):
     root_dir: Path = backend_dir.parent
     frontend_dir: Path = root_dir / "frontend"
     templates_dir: Path = frontend_dir / "templates"
-    # Datos del usuario (proyectos y base). Por defecto junto al código, como siempre; una app instalada
-    # o un servidor los llevan a una carpeta escribible y persistente con PISTA_DATA_DIR.
-    data_root: Path = Path(os.getenv("PISTA_DATA_DIR") or backend_dir).expanduser().resolve()
+    # Datos del usuario (proyectos y base), nunca junto al código: la carpeta de datos de la cuenta según
+    # el sistema (Windows %LOCALAPPDATA%\Pista Libre, macOS ~/Library/Application Support/Pista Libre,
+    # Linux ~/.local/share/pista-libre). Un servidor la fija con PISTA_DATA_DIR (p. ej. /var/lib/pista-libre).
+    data_root: Path = Path(os.getenv("PISTA_DATA_DIR") or default_data_root()).expanduser().resolve()
     storage_dir: Path = data_root / "storage"  # PÚBLICA: se sirve en /storage (solo audio)
     data_dir: Path = data_root / "data"  # PRIVADA: nunca se monta como estático
     db_path: Path = data_dir / "pista_libre.db"
@@ -158,6 +166,3 @@ class Settings(BaseModel):
 
 
 settings = Settings()
-
-# Asegurar existencia del directorio de almacenamiento local
-settings.storage_dir.mkdir(parents=True, exist_ok=True)

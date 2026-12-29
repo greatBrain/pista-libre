@@ -45,7 +45,7 @@ Actualizado el 2026-12-29. ✅ resuelto en el código · 📦 se resuelve al emp
 | # | Situación | Por qué es un problema | Estado |
 |---|---|---|---|
 | 1 | La interfaz cargaba **Tailwind, Alpine.js, Howler y la fuente Inter desde CDN** | Sin internet la app salía sin estilos ni audio. Tailwind indica que su CDN es **solo para desarrollo** [1]: compila el CSS en el navegador en cada carga | ✅ CSS compilado (30 KB, `scripts/build_css.py`) y librerías y fuente en `frontend/assets/vendor`. Comparado píxel a píxel con la versión del CDN: idéntico. Un test impide volver a cargar nada de internet y otro avisa si el CSS no está al día |
-| 2 | Guardaba proyectos y base de datos **dentro de la carpeta del programa** | En `C:\Archivos de programa` Windows no deja escribir | ✅ `PISTA_DATA_DIR` lleva los datos a cualquier carpeta. Sin ella, siguen donde estaban |
+| 2 | Guardaba proyectos y base de datos **dentro de la carpeta del programa** | En `C:\Archivos de programa` Windows no deja escribir | ✅ Fuera del código: carpeta de datos de la cuenta según el sistema (`%LOCALAPPDATA%\Pista Libre` en Windows; `platformdirs`). Un servidor la fija con `PISTA_DATA_DIR`. `scripts/move_data.py` traslada los datos de la ubicación antigua |
 | 3 | Arrancaba en modo desarrollo: `0.0.0.0`, recarga y puerto 8000 fijos | Publicaba la app **a toda la red local**; el puerto podía estar ocupado | ✅ `127.0.0.1` por defecto; `PISTA_HOST` y `PISTA_PORT`; recarga solo en desarrollo (`PISTA_ENV`) |
 | 4 | **CORS abierto** (`allow_origins=["*"]` con credenciales) | Cualquier web abierta en el navegador podía leer la API de la app local | ✅ Sin CORS: página y API comparten origen |
 | 5 | Solo `POST /from-url` comprobaba el origen | Otra web podía **subir, separar, cancelar o borrar** proyectos (un formulario no necesita CORS) | ✅ La comprobación de origen cubre todas las escrituras de la API |
@@ -164,7 +164,8 @@ necesita un intérprete de JavaScript para YouTube; Deno es el recomendado y el 
 **Fase 0 — Preparar la app (sin empaquetar todavía; la app sigue funcionando igual)**
 - [x] Tailwind compilado a un CSS estático con su CLI *standalone* (un ejecutable, sin Node), y Alpine, Howler
   e Inter servidos desde `frontend/assets/vendor`. La app funciona sin internet.
-- [x] Carpeta de datos configurable (`PISTA_DATA_DIR`); el lanzador la apuntará a `%LOCALAPPDATA%\Pista Libre`.
+- [x] Datos fuera del código: `%LOCALAPPDATA%\Pista Libre` (y su equivalente en macOS y Linux) sin que el lanzador
+  tenga que indicarlo; `PISTA_DATA_DIR` para un servidor.
 - [x] Entornos de desarrollo y producción, `127.0.0.1`, sin recarga en producción, logging.
 - [x] Quitar el CORS abierto; origen comprobado en todas las escrituras; cabecera Host controlada.
 - [x] Versiones exactas de las dependencias (`requirements.lock`).

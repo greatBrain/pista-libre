@@ -9,6 +9,7 @@ pydantic>=2.9.0
 python-multipart>=0.0.12
 jinja2>=3.1.4
 python-dotenv>=1.0.0
+platformdirs>=4  # carpeta de datos de la cuenta según el sistema (Windows, macOS, Linux)
 
 # Motor de Separación de Audio con IA (Demucs + PyTorch; el MP3 lo codifica demucs con lameenc, que ya instala)
 torch>=2.2.0

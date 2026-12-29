@@ -74,7 +74,7 @@ Optional, in a `.env` file (see `.env.example`):
 | `PISTA_ENV` | `development` | `development` or `production` (see above) |
 | `PISTA_HOST` / `PISTA_PORT` | `127.0.0.1` / `8000` | Where the server listens. `0.0.0.0` opens it to your local network |
 | `PISTA_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Host names the app answers to. Add your LAN IP or domain when opening it up |
-| `PISTA_DATA_DIR` | `backend/` | Folder for projects (`storage/`) and the database (`data/`) |
+| `PISTA_DATA_DIR` | your account's data folder (below) | Folder for projects (`storage/`) and the database (`data/`) |
 | `DEMUCS_PROFILE` | `fast` | Default profile: `fast`, `balanced` or `max` |
 | `DEMUCS_DEVICE` | `auto` | `auto` uses an NVIDIA GPU if PyTorch sees one; `cpu` or `cuda` force it |
 | `DEMUCS_TORCH_THREADS` | automatic | PyTorch threads (chosen from the physical CPU cores) |
@@ -84,6 +84,21 @@ Optional, in a `.env` file (see `.env.example`):
 **NVIDIA GPU.** On Windows, `requirements.txt` installs the CPU build of PyTorch. For CUDA, install the
 build that the selector at <https://pytorch.org/get-started/locally/> gives you, then check it with
 `python -c "import torch; print(torch.cuda.is_available())"`.
+
+### Where your data lives
+
+Projects and the database are kept outside the code, in your account's data folder:
+
+| System | Folder |
+|---|---|
+| Windows | `%LOCALAPPDATA%\Pista Libre` |
+| macOS | `~/Library/Application Support/Pista Libre` |
+| Linux | `~/.local/share/pista-libre` (`$XDG_DATA_HOME` if set) |
+
+A server sets `PISTA_DATA_DIR` instead (for example `/var/lib/pista-libre`); the data then stays on the
+server, and users keep a copy only of the tracks they download. Earlier versions stored everything in
+`backend/storage` and `backend/data`; the server warns at startup if it finds data there. Stop it and run
+`python scripts/move_data.py` once to move it.
 
 ## Link download
 

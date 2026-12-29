@@ -62,6 +62,11 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("No se pudieron recuperar las sesiones interrumpidas al arrancar.")
     _log_link_download_support()
+    if (settings.backend_dir / "data" / "pista_libre.db").exists() and settings.data_root != settings.backend_dir:
+        logger.warning(
+            "Hay proyectos en la ubicación antigua (backend/). Para el servidor y trasládalos a %s con: "
+            "python scripts/move_data.py", settings.data_root,
+        )
 
     yield
 

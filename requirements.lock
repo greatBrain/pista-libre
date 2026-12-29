@@ -34,6 +34,7 @@ networkx==3.7             # via torch
 numpy==2.5.4              # via -r requirements.txt
 opentelemetry-api==1.45.1  # via fastapi
 packaging==26.3           # via huggingface-hub
+platformdirs==4.16.0      # via -r requirements.txt
 psutil==7.2.2             # via -r requirements.txt
 pycryptodomex==3.24.2     # via yt-dlp
 pydantic==2.14.1          # via fastapi, -r requirements.txt
